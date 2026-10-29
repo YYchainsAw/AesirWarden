@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "TimerManager.h"
 #include "AesirCombatPrototypeGameMode.generated.h"
 
 UENUM(BlueprintType)
@@ -29,6 +30,7 @@ public:
 	
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UFUNCTION()
 	void HandlePlayerDeath(
@@ -46,6 +48,12 @@ protected:
 	void OnCombatEnded(EAesirMatchResult Result);
 	
 private:
+	void MonitorCompanionEncounter();
+	TMap<TWeakObjectPtr<AActor>, float> LastEnemyHealth;
+	TWeakObjectPtr<AActor> PendingEncounterBoss;
+	FTimerHandle CompanionEncounterTimer;
+	float LastPlayerHealth = 0.0f;
+
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly,
 	Category="Aesir|Match",
 	meta=(AllowPrivateAccess="true"))

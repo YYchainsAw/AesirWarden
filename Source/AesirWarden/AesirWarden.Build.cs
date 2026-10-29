@@ -29,11 +29,12 @@ public class AesirWarden : ModuleRules
 		if (Target.bBuildEditor)
 		{
 			PrivateDependencyModuleNames.AddRange(new string[] {
-				"UnrealEd", "UMGEditor", "KismetCompiler", "AssetRegistry"
+				"UnrealEd", "UMGEditor", "KismetCompiler", "AssetRegistry", "BehaviorTreeEditor", "AIGraph"
 			});
 		}
 
 		PrivateDependencyModuleNames.AddRange(new string[] {
+			"NavigationSystem",
 			"LevelSequence",
 			"MovieScene",
 			"HTTP",

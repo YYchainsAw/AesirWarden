@@ -173,6 +173,45 @@ bool FCompanionChatLifecycleTest::RunTest(const FString& Parameters)
 		FString(TEXT("99999999-9999-4999-8999-999999999999")));
 	TestFalse(TEXT("Expired operation is never sent"), Chat->ActiveHttpRequest.IsValid());
 	TestTrue(TEXT("Expired operation is never requeued under a new ID"), Chat->PendingSteps.IsEmpty());
+
+	// Combat leases the same save-scoped run. Only its encounter CAS may advance.
+	Chat->Binding.GameId = TEXT("aesir");
+	Chat->Binding.SaveId = SaveId;
+	Chat->Binding.CompanionId = TEXT("companion.alice");
+	Chat->Binding.RunId = RunId;
+	Chat->Binding.RunBindingId = RunBindingId;
+	Chat->Binding.ServiceInstanceId = ServiceInstanceId;
+	Chat->Binding.MemoryEpoch = MemoryEpoch;
+	Chat->Binding.ControlRevision = 4;
+	Chat->Binding.EncounterRevision = 2;
+	Chat->bCombatHandoff = true;
+	auto CombatBinding = Chat->Binding;
+	CombatBinding.EncounterId = TEXT("99999999-9999-4999-8999-999999999999");
+	CombatBinding.EncounterRevision = 3;
+	Chat->ApplyCombatBinding(CombatBinding);
+	TestEqual(TEXT("Combat shares the original run"), Chat->Binding.RunId, RunId);
+	TestEqual(TEXT("Combat shares the original NPC memory epoch"), Chat->Binding.MemoryEpoch, MemoryEpoch);
+	TestEqual(TEXT("Combat encounter CAS is reflected in the run owner"), Chat->Binding.EncounterId, CombatBinding.EncounterId);
+	auto WrongCombatBinding = CombatBinding;
+	WrongCombatBinding.RunBindingId = TEXT("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+	WrongCombatBinding.EncounterId.Reset();
+	Chat->ApplyCombatBinding(WrongCombatBinding);
+	TestEqual(TEXT("Late unrelated combat binding cannot clear the active encounter"),
+		Chat->Binding.EncounterId, CombatBinding.EncounterId);
+	WrongCombatBinding = CombatBinding;
+	WrongCombatBinding.EncounterId.Reset();
+	--WrongCombatBinding.EncounterRevision;
+	Chat->ApplyCombatBinding(WrongCombatBinding);
+	TestEqual(TEXT("An out-of-order encounter update cannot roll the run owner backward"),
+		Chat->Binding.EncounterId, CombatBinding.EncounterId);
+	CombatBinding.EncounterId.Reset();
+	++CombatBinding.EncounterRevision;
+	Chat->ApplyCombatBinding(CombatBinding);
+	Chat->EndCombatHandoff();
+	TestFalse(TEXT("Successful encounter end releases the handoff"), Chat->IsCombatHandoffActive());
+	TestEqual(TEXT("Exploration resumes the existing run after a confirmed encounter end"), Chat->Binding.RunId, RunId);
+	Chat->ApplyCombatBinding(WrongCombatBinding);
+	TestTrue(TEXT("Late combat updates outside a handoff are ignored"), Chat->Binding.EncounterId.IsEmpty());
 	return true;
 }
 

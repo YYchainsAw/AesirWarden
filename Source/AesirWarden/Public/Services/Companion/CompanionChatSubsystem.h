@@ -138,6 +138,14 @@ public:
 
 	bool IsDirectiveCurrent(const FCompanionAgentDirective& Directive) const;
 
+	/** Transfer the existing save-scoped run to combat without ending/rebinding it. */
+	bool BeginCombatHandoff(CompanionScoped::FBinding& OutBinding, FString& OutBaseUrl,
+		AAesirCompanionCharacter*& OutCompanion);
+	void ApplyCombatBinding(const CompanionScoped::FBinding& UpdatedBinding);
+	void EndCombatHandoff();
+	bool IsCombatHandoffActive() const { return bCombatHandoff; }
+	void PrepareCombatSession();
+
 	UPROPERTY(BlueprintAssignable, Category = "Aesir|Companion Chat")
 	FOnCompanionChatReply OnReplyReceived;
 
@@ -151,6 +159,11 @@ public:
 	FOnCompanionConversationReset OnConversationReset;
 
 private:
+	UFUNCTION()
+	void HandleCombatReply(const FCompanionChatReply& Reply);
+	UFUNCTION()
+	void HandleCombatError(const FString& Error);
+
 	friend class FCompanionExplorationExecutionTest;
 
 	friend class FCompanionChatLifecycleTest;
@@ -219,4 +232,5 @@ private:
 	bool bRequireBearer = false;
 	bool bInvalidating = false;
 	bool bHeartbeatFailureLogged = false;
+	bool bCombatHandoff = false;
 };

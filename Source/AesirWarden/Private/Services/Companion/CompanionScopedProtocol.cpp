@@ -335,10 +335,17 @@ bool ValidateAgentResponse(
 
 	if (Parsed.ActionType == TEXT("follow"))
 	{
-		if (Payload->Values.Num() != 1 || !MatchString(Payload, TEXT("target_id"), TEXT("party.player")))
+		// The service's default autonomous follow has no explicit target payload.
+		// Accept it for presentation only; this slice never executes autonomy.
+		const bool bImplicitAutonomousFollow = Parsed.Source == TEXT("autonomy") && Payload->Values.IsEmpty();
+		if (!bImplicitAutonomousFollow &&
+			(Payload->Values.Num() != 1 || !MatchString(Payload, TEXT("target_id"), TEXT("party.player"))))
 			return Fail(Error, TEXT("跟随指令必须且只能引用当前玩家。"));
-		Parsed.TargetId = TEXT("party.player");
-		Parsed.Payload.Add(TEXT("target_id"), Parsed.TargetId);
+		if (!bImplicitAutonomousFollow)
+		{
+			Parsed.TargetId = TEXT("party.player");
+			Parsed.Payload.Add(TEXT("target_id"), Parsed.TargetId);
+		}
 	}
 	else if (!Payload->Values.IsEmpty())
 		return Fail(Error, TEXT("等待指令不能携带目标、坐标或其他执行参数。"));

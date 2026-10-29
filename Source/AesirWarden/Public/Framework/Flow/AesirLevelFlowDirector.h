@@ -49,6 +49,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Aesir|Level Flow")
 	bool SkipOpeningCinematic();
 
+	/** Start a real combat encounter using the already-bound companion run. */
+	UFUNCTION(BlueprintCallable, Category = "Aesir|Level Flow|Combat")
+	bool BeginBossCombat(AActor* PrimaryHostile);
+
+	UFUNCTION(BlueprintCallable, Category = "Aesir|Level Flow|Combat")
+	void EndBossCombat(bool bReturnToExploration = true);
+
 	UPROPERTY(BlueprintAssignable, Category = "Aesir|Level Flow")
 	FAesirLevelFlowStateChanged OnFlowStateChanged;
 
@@ -140,6 +147,10 @@ private:
 	void PlayOpeningSequenceOrHandoff();
 	void CompleteGameplayCameraHandoff();
 	void UnbindOpeningSequence();
+	void HandleCompanionEncounterClosed();
+
+	UFUNCTION()
+	void HandleEncounterBossDeath(AController* InstigatedBy, AActor* DamageCauser);
 
 	UFUNCTION()
 	void HandleOpeningSequenceFinished();
@@ -158,6 +169,7 @@ private:
 	FTimerHandle InitializationTimerHandle;
 	FTimerHandle CameraHandoffTimerHandle;
 	FTimerHandle MenuStreamingTimerHandle;
+	TWeakObjectPtr<AActor> EncounterBoss;
 	double InitializationStartedAt = 0.0;
 	double GameplayStreamingStartedAt = 0.0;
 	bool bInitialized = false;

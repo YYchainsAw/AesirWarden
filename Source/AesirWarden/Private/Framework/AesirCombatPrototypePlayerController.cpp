@@ -264,7 +264,8 @@ bool AAesirCombatPrototypePlayerController::CanOpenCompanionChat() const
 	}
 	if (const AAesirLevelFlowDirector* Flow = ChatFlowDirector.Get())
 	{
-		if (Flow->GetFlowState() != EAesirLevelFlowState::Exploration)
+		if (Flow->GetFlowState() != EAesirLevelFlowState::Exploration &&
+			Flow->GetFlowState() != EAesirLevelFlowState::BossCombat)
 			return false;
 	}
 	const UAesirHealthComponent* Health = GetPawn()->FindComponentByClass<UAesirHealthComponent>();
@@ -274,7 +275,7 @@ bool AAesirCombatPrototypePlayerController::CanOpenCompanionChat() const
 void AAesirCombatPrototypePlayerController::HandleFlowStateChanged(
 	EAesirLevelFlowState, EAesirLevelFlowState NewState)
 {
-	if (NewState != EAesirLevelFlowState::Exploration)
+	if (NewState != EAesirLevelFlowState::Exploration && NewState != EAesirLevelFlowState::BossCombat)
 	{
 		// The next phase owns routing and cursor state; closing chat must not overwrite them.
 		SetCompanionChatOpen(false, false);
