@@ -24,7 +24,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, default=ROOT / "Saved/Builds/WindowsBT",
                         help="Staged Windows directory containing AesirWarden/Binaries/Win64.")
-    parser.add_argument("--only", choices=("Victory", "Defeat", "Retry"))
+    cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--only", choices=("Victory", "Defeat", "Retry", "MenuQuit", "VictoryQuit", "DefeatQuit"))
+    cases.add_argument("--quit", action="store_true", help="Verify the menu and both result Quit buttons")
     args = parser.parse_args()
     package = args.package.resolve()
     executable = package / "AesirWarden/Binaries/Win64/AesirWarden.exe"
@@ -51,12 +53,16 @@ def main():
         },
         "cases": {},
     }
-    for case in ((args.only,) if args.only else ("Victory", "Defeat")):
+    selected_cases = ("MenuQuit", "VictoryQuit", "DefeatQuit") if args.quit else ("Victory", "Defeat")
+    for case in ((args.only,) if args.only else selected_cases):
         log = output / f"{case}.log"
+        is_quit = case.endswith("Quit")
         smoke_command = "Aesir.Match.RetrySmoke" if case == "Retry" else f"Aesir.Match.Smoke {case}"
         marker_prefix = "MATCH_RETRY_SMOKE_" if case == "Retry" else "MATCH_MAIN_SMOKE_"
         success_marker = (f"{marker_prefix}PASS: retries=2 returned_to_menu=true restarted=true"
                           if case == "Retry" else f"{marker_prefix}PASS: case={case}")
+        if is_quit:
+            success_marker = f"{marker_prefix}QUIT: case={case}"
         command = [str(executable), "/Game/Main", "-unattended", "-nop4", "-nosound", "-NoSplash",
                    "-RenderOffscreen", "-windowed", "-ForceRes", "-ResX=1920", "-ResY=1080",
                    f"-AbsLog={log}", f"-ExecCmds=DisableAllScreenMessages,{smoke_command}"]
@@ -72,6 +78,7 @@ def main():
         except OSError as exc:
             error = str(exc)
         text = log.read_text(encoding="utf-8-sig", errors="replace") if log.is_file() else ""
+        quit_requested = "FPlatformMisc::RequestExit(0, UGameEngine::HandleExitCommand)" in text
         result = {
             "command": command,
             "exit_code": exit_code,
@@ -79,7 +86,9 @@ def main():
             "log": str(log),
             "log_sha256": sha256(log) if log.is_file() else None,
             "markers": [line for line in text.splitlines() if marker_prefix in line],
-            "passed": exit_code == 0 and success_marker in text and f"{marker_prefix}FAIL" not in text,
+            "quit_requested_by_game": quit_requested,
+            "passed": (exit_code == 0 and success_marker in text and f"{marker_prefix}FAIL" not in text
+                       and (not is_quit or quit_requested)),
         }
         report["cases"][case] = result
         print(f"{case}: {'PASS' if result['passed'] else 'FAIL'} {log}", flush=True)

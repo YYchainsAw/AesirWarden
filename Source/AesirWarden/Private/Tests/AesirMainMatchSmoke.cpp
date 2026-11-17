@@ -15,6 +15,8 @@
 #include "Components/Button.h"
 #include "Components/TextBlock.h"
 #include "Containers/Ticker.h"
+#include "CoreGlobals.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Framework/AesirCombatPrototypeGameMode.h"
@@ -38,8 +40,8 @@ namespace AesirMainMatchSmoke
 class FRun final : public TSharedFromThis<FRun>
 {
 public:
-	FRun(UWorld* InWorld, EAesirMatchResult InExpected)
-		: World(InWorld), Expected(InExpected), StartedAt(FPlatformTime::Seconds())
+	FRun(UWorld* InWorld, EAesirMatchResult InExpected, const FString& InCase)
+		: World(InWorld), RunCase(InCase), Expected(InExpected), StartedAt(FPlatformTime::Seconds())
 	{
 	}
 
@@ -79,7 +81,34 @@ private:
 		Screenshot
 	};
 
-	const TCHAR* CaseName() const { return Expected == EAesirMatchResult::Victory ? TEXT("Victory") : TEXT("Defeat"); }
+	const TCHAR* CaseName() const { return *RunCase; }
+
+	bool DispatchQuit(UButton* Button, AAesirCombatPrototypeGameMode* GameMode)
+	{
+		const FWorldContext* Context = GEngine->GetWorldContextFromWorld(World.Get());
+		if (IsEngineExitRequested() || !Context || !Context->TravelURL.IsEmpty())
+		{
+			return Finish(TEXT("Quit verification needs a running game without pending travel."));
+		}
+		const EAesirLevelFlowState PhaseBefore = Director->GetFlowState();
+		const int32 EventsBefore = ResultEvents;
+		UE_LOG(LogAesirWarden, Display, TEXT("MATCH_MAIN_SMOKE_QUIT_CLICK: case=%s button=%s"),
+			CaseName(), *Button->GetName());
+		Button->OnClicked.Broadcast();
+		if (!IsEngineExitRequested() || !Context->TravelURL.IsEmpty() ||
+			Director->GetFlowState() != PhaseBefore || GameMode->GetMatchResult() != Expected ||
+			ResultEvents != EventsBefore)
+		{
+			return Finish(TEXT("The Quit button did not request engine exit without travel or another result."));
+		}
+		UE_LOG(LogAesirWarden, Display,
+			TEXT("MATCH_MAIN_SMOKE_QUIT: case=%s button=%s result_events=%d engine_exit_requested=true screenshot=%s"),
+			CaseName(), *Button->GetName(), ResultEvents, *Screenshot);
+		bFinished = true;
+		GameMode->OnMatchFinished.Remove(MatchFinishedHandle);
+		// The button's production handler owns shutdown. Returning stops only our ticker.
+		return false;
+	}
 
 	bool Finish(const TCHAR* Error = nullptr)
 	{
@@ -191,7 +220,7 @@ private:
 		}
 		const UButton* Retry = Cast<UButton>(Widget->GetWidgetFromName(TEXT("BTN_Restart")));
 		const UButton* Return = Cast<UButton>(Widget->GetWidgetFromName(TEXT("BTN_ReturnToMenu")));
-		const UButton* Quit = Cast<UButton>(Widget->GetWidgetFromName(TEXT("BTN_Quit")));
+		UButton* Quit = Cast<UButton>(Widget->GetWidgetFromName(TEXT("BTN_Quit")));
 		const UTextBlock* Label = Cast<UTextBlock>(Widget->GetWidgetFromName(TEXT("TXT_Result")));
 		const FText ExpectedLabel = Expected == EAesirMatchResult::Victory
 			? NSLOCTEXT("AesirResult", "Victory", "VICTORY") : NSLOCTEXT("AesirResult", "Defeat", "DEFEAT");
@@ -242,7 +271,8 @@ private:
 			Stage = EStage::Screenshot;
 			return true;
 		}
-		return IFileManager::Get().FileSize(*Screenshot) > 0 ? Finish() : true;
+		if (IFileManager::Get().FileSize(*Screenshot) <= 0) { return true; }
+		return RunCase.EndsWith(TEXT("Quit")) ? DispatchQuit(Quit, GameMode) : Finish();
 	}
 
 	bool Tick(float)
@@ -270,6 +300,18 @@ private:
 			if (!Start || !Start->GetIsEnabled()) { return true; }
 			Mode = GameMode;
 			MatchFinishedHandle = GameMode->OnMatchFinished.AddSP(AsShared(), &FRun::OnMatchFinished);
+			if (Expected == EAesirMatchResult::None)
+			{
+				UButton* Quit = Cast<UButton>(Menus[0]->GetWidgetFromName(TEXT("Btn_Quit")));
+				if (!Menus[0]->IsInViewport() || !Menus[0]->IsVisible() || !Quit ||
+					!Quit->IsVisible() || !Quit->GetIsEnabled() || !Controller->bShowMouseCursor ||
+					!Controller->IsMoveInputIgnored() || !Controller->IsLookInputIgnored() ||
+					GameMode->GetMatchResult() != EAesirMatchResult::None || ResultEvents != 0)
+				{
+					return Finish(TEXT("The prepared Main menu must expose Quit with gameplay input locked."));
+				}
+				return DispatchQuit(Quit, GameMode);
+			}
 			if (!Director->RequestStartGame()) { return Finish(TEXT("The prepared Main menu rejected Start.")); }
 			Stage = EStage::Exploration;
 			return true;
@@ -295,6 +337,7 @@ private:
 	FString Screenshot;
 	FString BossName;
 	FString EpisodeId;
+	FString RunCase;
 	EAesirMatchResult Expected;
 	EAesirMatchResult ReportedResult = EAesirMatchResult::None;
 	EStage Stage = EStage::Menu;
@@ -309,7 +352,7 @@ TSharedPtr<FRun> ActiveRun;
 
 FAutoConsoleCommandWithWorldAndArgs RunCommand(
 	TEXT("Aesir.Match.Smoke"),
-	TEXT("Aesir.Match.Smoke Victory|Defeat. Verify the authored Main result page and exit the standalone -game process."),
+	TEXT("Aesir.Match.Smoke Victory|Defeat|MenuQuit|VictoryQuit|DefeatQuit. Verify Main results or authored Quit button shutdown."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		if (GIsEditor || !World || World->WorldType != EWorldType::Game)
@@ -322,16 +365,27 @@ FAutoConsoleCommandWithWorldAndArgs RunCommand(
 			UE_LOG(LogAesirWarden, Warning, TEXT("A Main match smoke test is already running."));
 			return;
 		}
-		if (Args.Num() != 1 || (!Args[0].Equals(TEXT("Victory"), ESearchCase::IgnoreCase) &&
-			!Args[0].Equals(TEXT("Defeat"), ESearchCase::IgnoreCase)))
+		const TArray<FString> Cases = { TEXT("Victory"), TEXT("Defeat"), TEXT("MenuQuit"), TEXT("VictoryQuit"), TEXT("DefeatQuit") };
+		const FString* RunCase = Args.Num() == 1 ? Cases.FindByPredicate([&Args](const FString& Candidate)
 		{
-			UE_LOG(LogAesirWarden, Error, TEXT("MATCH_MAIN_SMOKE_FAIL: expected one argument, Victory or Defeat."));
+			return Candidate.Equals(Args[0], ESearchCase::IgnoreCase);
+		}) : nullptr;
+		if (!RunCase)
+		{
+			UE_LOG(LogAesirWarden, Error, TEXT("MATCH_MAIN_SMOKE_FAIL: expected Victory, Defeat, MenuQuit, VictoryQuit or DefeatQuit."));
 			FPlatformMisc::RequestExitWithStatus(false, 1);
 			return;
 		}
-		const EAesirMatchResult Expected = Args[0].Equals(TEXT("Victory"), ESearchCase::IgnoreCase)
-			? EAesirMatchResult::Victory : EAesirMatchResult::Defeat;
-		ActiveRun = MakeShared<FRun>(World, Expected);
+		EAesirMatchResult Expected = EAesirMatchResult::None;
+		if (RunCase->StartsWith(TEXT("Victory")))
+		{
+			Expected = EAesirMatchResult::Victory;
+		}
+		else if (RunCase->StartsWith(TEXT("Defeat")))
+		{
+			Expected = EAesirMatchResult::Defeat;
+		}
+		ActiveRun = MakeShared<FRun>(World, Expected, *RunCase);
 		ActiveRun->Begin();
 	}));
 }
