@@ -35,10 +35,19 @@ py Scripts/Project/verify_windows_baseline.py --package Saved/Builds/WindowsBT
 
 脚本执行包内真正的 Game 可执行文件，分别冷启动 Main，验证菜单开始、原生 Boss 入场、一次性胜败判定、结果页焦点和终局后伤害保护，并收集退出码、PASS/FAIL 标记及日志哈希。截图路径以游戏日志为准，通常位于包自身的 `Saved/Verification/MainMatch`。NPC 连接被限定到不可用的本机测试端口，子进程不继承 Bearer 凭据。
 
-测试通过 GAS 调整生命值触发死亡，并调用原生入场入口。它验证包内流程接线；真实操作走到入口、正常攻击打完整场 BT 战斗、连续两次重试、返回后重新开始、菜单/结果退出、帧率和第二台机器启动仍需单独记录。PPO 和 NPC 的最终验收分别归 #18、#22。
+包含重试实现的集成版本可多运行一个包内用例：
+
+```powershell
+py Scripts/Project/build_windows_baseline.py --iterate --output Saved/Builds/WindowsBTRetry
+py Scripts/Project/verify_windows_baseline.py --package Saved/Builds/WindowsBTRetry --only Retry
+```
+
+测试通过 GAS 调整生命值触发死亡，并调用原生入场入口。重试用例调用结果页按钮回调，覆盖连续重试两次、返回菜单和再次开局。真实操作走到入口、正常攻击打完整场 BT 战斗、菜单和结果页退出、帧率及第二台机器启动仍需单独记录。PPO 和 NPC 的最终验收分别归 #18、#22。
 
 ## 证据
 
 保存 UAT 结果、资产清单、包文件 SHA256、运行日志与截图，并在 [BUILD-01](../06_Test_Doc/01_VerificationMatrix.md) 写明实际覆盖范围。失败时记录最先导致失败的错误和复现命令，修复后保留前后两份日志；不将尚未执行的正式检查改为通过。
 
 2026-11-16：修复后生成 44 个文件、约 8.65 GiB 的本地包，Cook 共 2,899 个包、0 错误。Win11 / RTX 4060 Laptop GPU / D3D12 上分别冷启动胜利和失败用例，验证结果页只创建一次，重试按钮取得焦点，两次目标 Boss Episode 均记录为 `BehaviorTree`。离屏结果截图仍偏暗，界面可读性留待实机检查。构建版本、包哈希和两次运行见[证据索引](../07_Release/Evidence/WindowsBTBaseline20261116.json)。
+
+2026-11-17 将 PR #33 和 #34 集成到本地测试分支。连续两次重试、返回菜单、再次开局和胜败回归均通过。四次开局在相同的营火坐标恢复玩家 150 HP、Boss 500 HP，分别创建独立的 BT Episode。三个旧世界的死亡委托在清理时均已解除。包版本、哈希、运行日志和截图记录在[重试证据](../07_Release/Evidence/WindowsBTRetry20261117.json)。

@@ -1,0 +1,132 @@
+{
+  "date": "2026-11-17",
+  "timezone": "Asia/Shanghai",
+  "issues": [
+    7,
+    8
+  ],
+  "engine": "UE 5.8.4 CL58902052",
+  "map": "/Game/Main",
+  "target": "Win64 Development",
+  "source": {
+    "commit": "7a5a4982f859c32eecca780ba41c4a9280c82378",
+    "branch": "fix/windows-bt-retry-verification",
+    "base_prs": {
+      "33": "a3b262ca1790e8c08fac8cfc2073c2d58dab4c3f",
+      "34": "4491ccb9b69d3201ee881025743d90ba4c750ce6"
+    }
+  },
+  "build": {
+    "exit_code": 0,
+    "duration_seconds": 276.611,
+    "cooked_packages": 2899,
+    "cook_errors": 0,
+    "cook_warnings": 5,
+    "summary": {
+      "path": "Saved/Verification/Windows/20261117T014420652354Z/summary.json",
+      "sha256": "2aafccbfd4e414fc3ba0e8555eed3cfa9f0805730456915bfe2c1a5e2589547a"
+    },
+    "log": {
+      "path": "Saved/Verification/Windows/20261117T014420652354Z/BuildCookRun.log",
+      "sha256": "5b841b18be4179ef1c54f0e0b8a7394d9530431c0aa94e79ca1b8f16b58e214e"
+    }
+  },
+  "assets": {
+    "file_count": 13899,
+    "size_bytes": 29148429331,
+    "matches_previous_snapshot": true,
+    "manifest": {
+      "path": "Saved/Verification/Windows/20261116T065302Z/AssetManifest.json",
+      "sha256": "fd25c5af10473e4e3c089f9ba2f903529619b7c18ff7b10a8a14db5511115c15"
+    }
+  },
+  "package": {
+    "path": "Saved/Builds/WindowsBTRetry",
+    "file_count": 44,
+    "size_bytes": 9286480468,
+    "manifest": {
+      "path": "Saved/Verification/Windows/20261117T014420652354Z/PackageManifest.json",
+      "sha256": "fc8c8c57dcaaa3fdb59d4c10eccfc6ccfc010bc897f5fc0a2d88916c7524832a"
+    },
+    "game_exe_sha256": "fa8d5402cc4600ab60915fbea8f20d95a8937e166a5fd436fe60016ae87de664"
+  },
+  "retry": {
+    "passed": true,
+    "exit_code": 0,
+    "defeats": 3,
+    "retries": 2,
+    "returned_to_menu": true,
+    "restarted": true,
+    "campfire_spawn_ue_cm": "V(X=-2230.00, Y=-1600.00, Z=164.01)",
+    "player_hp": 150.0,
+    "boss_hp": 500.0,
+    "retired_worlds_without_death_bindings": 3,
+    "stale_delegates_replayed": 0,
+    "unique_bt_episode_ids": [
+      "2890a3c6-4707-d077-a90a-deab45f3cdc1",
+      "975252fa-471b-91b2-b589-4c8550f2a43c",
+      "74db066d-45b8-8d5a-1632-76bfc0e760fd",
+      "4ca6732b-4e1e-4893-57f8-6cba182a4b35"
+    ],
+    "summary": {
+      "path": "Saved/Verification/WindowsRuntime/20261117T014857868452Z/summary.json",
+      "sha256": "476a2d4e3bd2559addaa97cc842a3a4784fc7f562879b8d219b20bc1d61600e6"
+    },
+    "log": {
+      "path": "Saved/Verification/WindowsRuntime/20261117T014857868452Z/Retry.log",
+      "sha256": "57df3a3501a46d8f93fc0a90e78ff3ea08b1b60b4d3abbda8cb8cbba7634f73f"
+    },
+    "screenshots": [
+      {
+        "path": "Saved/Builds/WindowsBTRetry/AesirWarden/Saved/Verification/Retry/8B80134F488DE5FB0CCEE3AE4C0EB875/Retry1.png",
+        "sha256": "ed4e053fdaf4cd50dba0bdc113e3e96f512cb15d93fee931b861cfa67fe98832"
+      },
+      {
+        "path": "Saved/Builds/WindowsBTRetry/AesirWarden/Saved/Verification/Retry/8B80134F488DE5FB0CCEE3AE4C0EB875/Retry2.png",
+        "sha256": "f55ffc6587e38999d94cb3b21502b46f70c2130fec6d293ad84c26156ca5ecf3"
+      },
+      {
+        "path": "Saved/Builds/WindowsBTRetry/AesirWarden/Saved/Verification/Retry/8B80134F488DE5FB0CCEE3AE4C0EB875/ReturnToMenu.png",
+        "sha256": "b3d78964b72bf8f8e2030bcceb9f296d2599f6d24e6ab1936e4f24e9e725d119"
+      }
+    ]
+  },
+  "regression": {
+    "summary": {
+      "path": "Saved/Verification/WindowsRuntime/20261117T015003529611Z/summary.json",
+      "sha256": "6516abb9ac4e4060fa9b10b7f4a89b603dcb89aa829b7744f361c6a23c074ca2"
+    },
+    "cases": {
+      "Victory": {
+        "passed": true,
+        "exit_code": 0,
+        "log": {
+          "path": "Saved/Verification/WindowsRuntime/20261117T015003529611Z/Victory.log",
+          "sha256": "0f4d972e97c86dda4b9132fe4189f6d3cb4f97697ec018c80c8018289b949e8e"
+        }
+      },
+      "Defeat": {
+        "passed": true,
+        "exit_code": 0,
+        "log": {
+          "path": "Saved/Verification/WindowsRuntime/20261117T015003529611Z/Defeat.log",
+          "sha256": "03f1df8a335f36bee2fc8bde6bda626fe154e7835ccfcb8c412b6a1a9127ef76"
+        }
+      }
+    }
+  },
+  "scope": {
+    "windows_host": "Win11 with RTX 4060 Laptop GPU (D3D12)",
+    "rendering": "1920x1080 offscreen",
+    "travel_trigger": "authored UMG button click delegate",
+    "death_trigger": "GAS test health adjustment",
+    "boss_entry": "native encounter entry",
+    "same_frame_duplicate_and_competing_travel": true,
+    "full_manual_combat": false,
+    "actual_quit_button": false,
+    "second_machine": false,
+    "online_late_responses": false,
+    "injected_recovery_failure": false,
+    "visual_observation": "The offscreen return-to-menu screenshot is dark."
+  }
+}
