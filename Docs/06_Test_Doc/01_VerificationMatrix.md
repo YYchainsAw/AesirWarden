@@ -15,7 +15,7 @@
 | C-05 | 对重攻击普通守防、完美防御，覆盖窗口内外 | 普通防御破防；有效完美防御开放反击窗口，窗口外不冒充成功 | 未执行 |
 | C-06 | 对不可防御攻击普通/完美防御、闪避及脱离范围 | 两类防御无效；合法闪避或脱离范围可规避 | 未执行 |
 | FLOW-01 | 营火菜单→开场/跳过→探索→Boss入场→战斗→胜利结尾 | 镜头、输入、UI焦点按阶段交接；禁用输入不穿透为攻击 | 未执行 |
-| BT-01 | 用BT完成一场战斗，记录Action/Outcome/伤害/终局 | 经共享执行器，实际伤害与终局可关联 | 未执行 |
+| BT-01 | 用BT完成一场战斗，记录Action/Outcome/伤害/终局 | 经共享执行器，实际伤害与终局可关联 | 2026-11-17 Windows 包通过固定测试位置的被动玩家自然失败。3 次 BT 决策、4 次命中，150 HP 损失均确认来自目标 Boss。Action/Outcome、伤害事件与 BossVictory 关联同一 Episode。玩家正常攻击胜利和手动走关待验。[战斗证据](../07_Release/Evidence/BTCombat20261117.json) |
 | MATCH-01 / C-07 | 分别让玩家、指定Boss死亡，并重复触发死亡；另杀普通敌人 | 玩家死亡失败，目标Boss死亡胜利；仅一次终局，普通敌人不提前通关 | 2026-11-16通过隔离规则测试及 Main 两个 GAS 死亡场景。结果页仅一份，重试按钮取得焦点 |
 | MATCH-01a | 同一帧双方死亡，交换事件到达顺序重复测试 | 按已确认规则判失败；结果不因委托到达顺序翻转 | 2026-11-16两个回调顺序均在规则测试中判负 |
 | MATCH-01b | 终局后注入伤害、死亡通知和迟到服务响应 | 不改终局、不再结算/攻击，不新建策略记录段 | Main 追加 GAS 伤害与规则测试重复死亡已通过。真实 PPO 在途回包待验 |
@@ -109,7 +109,7 @@ TTS/VAD是已采纳的后置范围，实现及协议明确后执行相应子场�
 
 | ID | 何时执行 | 入口 | 实际结果 |
 | --- | --- | --- | --- |
-| BUILD-01 | 完整流程可用后打BT包；PPO/NPC接入后回归相应路径 | [发布检查](../07_Release/01_ReleaseChecklist.md) | Win64 Development 构建、Cook 和归档通过。[首包与营火动画修复](../07_Release/Evidence/WindowsBTBaseline20261116.json)。2026-11-17 本地集成包通过[胜败、连续重试与返回](../07_Release/Evidence/WindowsBTRetry20261117.json)及[菜单和结果页退出](../07_Release/Evidence/WindowsBTQuit20261117.json)。完整战斗、帧率和第二台机器待验 |
+| BUILD-01 | 完整流程可用后打BT包；PPO/NPC接入后回归相应路径 | [发布检查](../07_Release/01_ReleaseChecklist.md) | Win64 Development 构建、Cook 和归档通过。[首包与营火动画修复](../07_Release/Evidence/WindowsBTBaseline20261116.json)。本地集成包通过[胜败、连续重试与返回](../07_Release/Evidence/WindowsBTRetry20261117.json)、[退出按钮](../07_Release/Evidence/WindowsBTQuit20261117.json)及[Boss 正常攻击造成的自然失败](../07_Release/Evidence/BTCombat20261117.json)。玩家攻击胜利、手动走关、帧率和第二台机器待验 |
 | RL-COMPARE-01 | 模型/规则稳定并冻结实验条件后 | [评估方案](../08_RL_Research/03_EvaluationProtocol.md)，按纯BT/纯PPO/回退分组，独立样本及指标可追溯 | 未执行 |
 | MAGIC-01 | 符文方案确定并实现后 | [符文设计](../02_Design_Doc/GDD/05_MagicSystem.md)，不把待定槽数/成长当本次通过项 | 未执行 |
 | SAVE-01 | 确定继续游戏与持久存档需求后 | [存档设计](../02_Design_Doc/TDD/04_SaveSystem.md)，当前重试不依赖持久存档 | 未执行 |
@@ -120,3 +120,4 @@ TTS/VAD是已采纳的后置范围，实现及协议明确后执行相应子场�
 | 日期 | 用例ID | 实际结果 | 异常 / 证据位置 |
 | --- | --- | --- | --- |
 | 2026-11-16 | UE #7 / C-08、C-08a/b 部分、C-08d | 在 Main 连续重试两次，返回菜单再开始，验证新旧世界边界及四次独立 BT Episode。六项胜败规则与 Main 胜负回归通过 | [重试证据](../07_Release/Evidence/MatchRetry20261116.json)。在线迟到回包、故障恢复和 Windows 包另验 |
+| 2026-11-17 | UE #4 / BT-01 部分 | Windows 包的目标 Boss 经 BT、GAS 和武器命中在约 14.2 秒内打空原始 150 HP 玩家，结算一次。逐击来源、3 条决策和遥测奖励事件相互对应，胜败冒烟回归通过 | [战斗证据](../07_Release/Evidence/BTCombat20261117.json)。玩家在开战前预先放置，正常攻击获胜和手动走关待验 |

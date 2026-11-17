@@ -69,3 +69,5 @@ py Scripts/Project/verify_windows_baseline.py --package E:/AesirWardenBuilds/Win
 2026-11-17 将 PR #33 和 #34 集成到本地测试分支。连续两次重试、返回菜单、再次开局和胜败回归均通过。四次开局在相同的营火坐标恢复玩家 150 HP、Boss 500 HP，分别创建独立的 BT Episode。三个旧世界的死亡委托在清理时均已解除。包版本、哈希、运行日志和截图记录在[重试证据](../07_Release/Evidence/WindowsBTRetry20261117.json)。
 
 同日补做菜单、胜利页和失败页的退出按钮验证。三个独立游戏进程均由按钮触发 `UGameEngine::HandleExitCommand` 正常退出，退出码为 0，结算事件数和流程状态在退出请求时保持一致。原有胜败冒烟也通过回归。这份包归档到 `E:/AesirWardenBuilds/WindowsBTQuit-20261117`，其提交、包哈希和日志见[退出证据](../07_Release/Evidence/WindowsBTQuit20261117.json)。
+
+自然 BT 战斗在同日通过 Windows 包验证。Boss 用不可防御攻击、重击和轻击共 3 次决策、4 次命中，在约 14.2 秒内造成 150 HP 实际损失。每次损失均匹配目标 Boss 的 GE Instigator 和 EffectCauser，伤害奖励事件关联到同一 Episode 的决策索引，终局为 `BossVictory`。结果页只结算一次，原有胜败冒烟回归也通过。该构建和逐击记录见[战斗证据](../07_Release/Evidence/BTCombat20261117.json)。

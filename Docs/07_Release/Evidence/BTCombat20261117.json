@@ -1,0 +1,180 @@
+{
+  "date": "2026-11-17",
+  "timezone": "Asia/Shanghai",
+  "issues": [
+    3,
+    4,
+    8
+  ],
+  "check": "BT-01 partial, natural player defeat",
+  "engine": "UE 5.8.4 CL58902052",
+  "map": "/Game/Main",
+  "target": "Win64 Development",
+  "source": {
+    "commit": "ffd3c4af8fa69860a80eb1ca6db9f35be2bbb65f",
+    "branch": "test/bt-battle-verification",
+    "base_prs": {
+      "33": "a3b262ca1790e8c08fac8cfc2073c2d58dab4c3f",
+      "34": "4491ccb9b69d3201ee881025743d90ba4c750ce6"
+    }
+  },
+  "build": {
+    "exit_code": 0,
+    "duration_seconds": 282.023,
+    "cooked_packages": 2899,
+    "cook_errors": 0,
+    "cook_warnings": 5,
+    "summary": {
+      "path": "Saved/Verification/Windows/20261117T022610270579Z/summary.json",
+      "sha256": "df101f21c836784a899f9129b819af13274790d1c6d7d7481f4c950b175b7034"
+    },
+    "log": {
+      "path": "Saved/Verification/Windows/20261117T022610270579Z/BuildCookRun.log",
+      "sha256": "bc5a1624a8429dc007c96511e03dbb06d24f6ad56506effca0e9bba85a9529e8"
+    }
+  },
+  "package": {
+    "path": "E:/AesirWardenBuilds/WindowsBTCombat-20261117",
+    "file_count": 44,
+    "size_bytes": 9286494804,
+    "manifest": {
+      "path": "Saved/Verification/Windows/20261117T022610270579Z/PackageManifest.json",
+      "sha256": "a33c199b1606f9e8f7c44de135a9fe5319b162350daab77a27afa8d4d1f9334d"
+    },
+    "game_exe_sha256": "6b03a15e27348a45b92d576d36b9d7c87679523ba0ad889927462a1cc33ed73c"
+  },
+  "assets": {
+    "file_count": 13899,
+    "manifest": {
+      "path": "Saved/Verification/Windows/20261116T065302Z/AssetManifest.json",
+      "sha256": "fd25c5af10473e4e3c089f9ba2f903529619b7c18ff7b10a8a14db5511115c15"
+    }
+  },
+  "battle": {
+    "passed": true,
+    "exit_code": 0,
+    "objective": "/Game/Main/_Generated_/B1QKTTM5F4OYZH7M6FIFTSSBV.Main:PersistentLevel.BP_AesirBoss_C_UAID_B025AA7DC8C06C0F03_1654060213",
+    "episode_id": "a1561d60-444a-21ad-c3d1-619b567fd2a1",
+    "policy_source": "BehaviorTree",
+    "policy_identifier": "bt_baseline_v1",
+    "result": "BossVictory",
+    "duration_seconds": 14.190401077270508,
+    "initial_player_health": 150,
+    "initial_boss_health": 500,
+    "decision_count": 3,
+    "accepted_action_count": 3,
+    "rejected_action_count": 0,
+    "verified_boss_damage": 150,
+    "result_events": 1,
+    "retry_focused": true,
+    "actions": [
+      {
+        "decision_index": 0,
+        "action_id": 8,
+        "action": "UnblockableAreaSkill",
+        "outcome": "Accepted",
+        "actual_damage": 22
+      },
+      {
+        "decision_index": 1,
+        "action_id": 1,
+        "action": "HeavyAttack",
+        "outcome": "Accepted",
+        "actual_damage": 100
+      },
+      {
+        "decision_index": 2,
+        "action_id": 0,
+        "action": "LightAttack",
+        "outcome": "Accepted",
+        "actual_damage": 28
+      }
+    ],
+    "hits": [
+      {
+        "health_before": 150.0,
+        "health_after": 128.0,
+        "raw_damage": 22.0,
+        "actual_health_loss": 22.0,
+        "effect": "Default__GE_Damage_NormalAttack_C",
+        "instigator_and_causer_match_objective": true
+      },
+      {
+        "health_before": 128.0,
+        "health_after": 78.0,
+        "raw_damage": 50.0,
+        "actual_health_loss": 50.0,
+        "effect": "Default__GE_Damage_NormalAttack_C",
+        "instigator_and_causer_match_objective": true
+      },
+      {
+        "health_before": 78.0,
+        "health_after": 28.0,
+        "raw_damage": 50.0,
+        "actual_health_loss": 50.0,
+        "effect": "Default__GE_Damage_NormalAttack_C",
+        "instigator_and_causer_match_objective": true
+      },
+      {
+        "health_before": 28.0,
+        "health_after": 0.0,
+        "raw_damage": 50.0,
+        "actual_health_loss": 28.0,
+        "effect": "Default__GE_Damage_NormalAttack_C",
+        "instigator_and_causer_match_objective": true
+      }
+    ],
+    "summary": {
+      "path": "Saved/Verification/WindowsRuntime/20261117T023055777994Z/summary.json",
+      "sha256": "550f9e48eec19ef3888b3e7c5619a6a0ebd96a65eadf22acbbf21cc780b36764"
+    },
+    "log": {
+      "path": "Saved/Verification/WindowsRuntime/20261117T023055777994Z/BTCombat.log",
+      "sha256": "81e66c66cb43a1ceab1dfd7dfad29b1d6e5d2e8d4112d7fb2804bd0fcddc9043"
+    },
+    "telemetry": {
+      "path": "E:/AesirWardenBuilds/WindowsBTCombat-20261117/AesirWarden/Saved/AesirTelemetry/BossEpisodes/a1561d60-444a-21ad-c3d1-619b567fd2a1.json",
+      "sha256": "4590c71c64bb5d4209555a26da0f635d2ade932057ab36737a666a80b40e96d9"
+    },
+    "screenshot": {
+      "path": "E:/AesirWardenBuilds/WindowsBTCombat-20261117/AesirWarden/Saved/Verification/MainMatch/BTCombat-1C825AC440118F3BF6912DBAA008A847/Result.png",
+      "sha256": "a53f91c84f7586815267933efb02b75f621f42d0bf871aed6c121ca7f180702d"
+    }
+  },
+  "regression": {
+    "summary": {
+      "path": "Saved/Verification/WindowsRuntime/20261117T023155567697Z/summary.json",
+      "sha256": "83c2a797f34c700c6073b22b7efa5390080e2a78d8b4ccfd8a34da30603e00cf"
+    },
+    "cases": {
+      "Victory": {
+        "passed": true,
+        "exit_code": 0,
+        "log": {
+          "path": "Saved/Verification/WindowsRuntime/20261117T023155567697Z/Victory.log",
+          "sha256": "1c06699b467dae0f69abba0e8dde114c16891ef918694e39e1e2486effb54fe9"
+        }
+      },
+      "Defeat": {
+        "passed": true,
+        "exit_code": 0,
+        "log": {
+          "path": "Saved/Verification/WindowsRuntime/20261117T023155567697Z/Defeat.log",
+          "sha256": "8c9344433749cf303ad93ace53079958e511f70fac79f86547db5313f6596a0b"
+        }
+      }
+    }
+  },
+  "scope": {
+    "player_setup": "collision-checked test teleport 180 cm in front of objective Boss",
+    "boss_entry": "native encounter entry",
+    "player_behavior": "passive after placement",
+    "damage_source": "normal Boss GAS attacks with Instigator and EffectCauser checked per hit",
+    "rendering": "1920x1080 offscreen",
+    "active_gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "manual_traversal": false,
+    "player_normal_attack_victory": false,
+    "performance_baseline": false,
+    "second_machine": false
+  }
+}
