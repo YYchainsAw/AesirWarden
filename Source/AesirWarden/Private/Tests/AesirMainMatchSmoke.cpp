@@ -26,6 +26,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/Character.h"
 #include "GameplayEffect.h"
+#include "GameplayEffectExtension.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
@@ -116,6 +117,13 @@ private:
 	bool Finish(const TCHAR* Error = nullptr)
 	{
 		bFinished = true;
+		if (UAbilitySystemComponent* ASC = ObservedPlayerASC.Get())
+		{
+			ASC->GetGameplayAttributeValueChangeDelegate(UAesirAttributeSet::GetDamageAttribute()).Remove(DamageSourceHandle);
+			ASC->GetGameplayAttributeValueChangeDelegate(UAesirAttributeSet::GetHealthAttribute()).Remove(HealthSourceHandle);
+			ASC->OnGameplayEffectAppliedDelegateToSelf.Remove(EffectAppliedHandle);
+		}
+		ObservedPlayerASC.Reset();
 		if (AAesirCombatPrototypeGameMode* GameMode = Mode.Get())
 		{
 			GameMode->OnMatchFinished.Remove(MatchFinishedHandle);
@@ -139,6 +147,35 @@ private:
 	{
 		++ResultEvents;
 		ReportedResult = Result;
+	}
+
+	void ObserveDamageSource(const FOnAttributeChangeData& Data)
+	{
+		if (Data.NewValue <= Data.OldValue || Data.NewValue <= 0.0f) return;
+		PendingDamage = Data.NewValue;
+		PendingDamageContext = Data.GEModData ? Data.GEModData->EffectSpec.GetContext() : FGameplayEffectContextHandle();
+		PendingEffect = Data.GEModData ? GetNameSafe(Data.GEModData->EffectSpec.Def.Get()) : TEXT("None");
+	}
+
+	void ObserveHealthSource(const FOnAttributeChangeData& Data)
+	{
+		if (Data.NewValue >= Data.OldValue) return;
+		AActor* Boss = Mode.IsValid() ? Mode->GetMatchBoss() : nullptr;
+		const float LostHealth = Data.OldValue - Data.NewValue;
+		const bool bFromBoss = Boss && PendingDamageContext.GetInstigator() == Boss && PendingDamageContext.GetEffectCauser() == Boss;
+		const bool bAttributed = bFromBoss && PendingDamage > 0.0f && FMath::IsNearlyEqual(LostHealth, FMath::Min(PendingDamage, Data.OldValue));
+		bDamageSourceFailed |= !bAttributed;
+		if (bAttributed) VerifiedBossDamage += LostHealth;
+		UE_LOG(LogAesirWarden, Display,
+			TEXT("MATCH_MAIN_SMOKE_DAMAGE_SOURCE: before=%.1f after=%.1f raw_damage=%.1f instigator=%s causer=%s effect=%s attributed=%s verified_total=%.1f"),
+			Data.OldValue, Data.NewValue, PendingDamage, *GetPathNameSafe(PendingDamageContext.GetInstigator()),
+			*GetPathNameSafe(PendingDamageContext.GetEffectCauser()), *PendingEffect, bAttributed ? TEXT("true") : TEXT("false"), VerifiedBossDamage);
+		PendingDamage = 0.0f;
+	}
+
+	void ClearPendingDamage(UAbilitySystemComponent*, const FGameplayEffectSpec& Spec, FActiveGameplayEffectHandle)
+	{
+		if (Spec.GetContext() == PendingDamageContext && GetNameSafe(Spec.Def.Get()) == PendingEffect) PendingDamage = 0.0f;
 	}
 
 	bool BeginMatch(AAesirCombatPrototypeGameMode* GameMode, AAesirCombatPrototypePlayerController* Controller)
@@ -181,6 +218,17 @@ private:
 				return Finish(TEXT("Collision prevented placement at the Boss encounter test position."));
 			}
 			Controller->SetControlRotation((-Forward).Rotation());
+			InitialPlayerHealth = ASC->GetNumericAttribute(HealthAttribute);
+			if (!FMath::IsNearlyEqual(InitialPlayerHealth, 150.0f))
+			{
+				return Finish(TEXT("The combat placement changed the player's original 150 HP."));
+			}
+			ObservedPlayerASC = ASC;
+			DamageSourceHandle = ASC->GetGameplayAttributeValueChangeDelegate(UAesirAttributeSet::GetDamageAttribute())
+				.AddSP(AsShared(), &FRun::ObserveDamageSource);
+			HealthSourceHandle = ASC->GetGameplayAttributeValueChangeDelegate(HealthAttribute)
+				.AddSP(AsShared(), &FRun::ObserveHealthSource);
+			EffectAppliedHandle = ASC->OnGameplayEffectAppliedDelegateToSelf.AddSP(AsShared(), &FRun::ClearPendingDamage);
 			UE_LOG(LogAesirWarden, Display,
 				TEXT("MATCH_MAIN_SMOKE_COMBAT_SETUP: player=%s boss=%s player_hp=%.1f boss_hp=%.1f test_placement=true"),
 				*Player->GetActorLocation().ToCompactString(), *Boss->GetActorLocation().ToCompactString(),
@@ -329,14 +377,15 @@ private:
 					/ TEXT("AesirTelemetry/BossEpisodes") / (EpisodeId + TEXT(".json")));
 				if (Summary.PolicySource != EAesirBossPolicySource::BehaviorTree || Summary.DecisionCount <= 0 ||
 					Summary.AcceptedActionCount <= 0 || Summary.DamageDealt <= 0.0f ||
+					bDamageSourceFailed || !FMath::IsNearlyEqual(VerifiedBossDamage, InitialPlayerHealth) ||
 					IFileManager::Get().FileSize(*EpisodeFile) <= 0)
 				{
-					return Finish(TEXT("The completed BT Episode needs accepted decisions, actual damage and its exported telemetry file."));
+					return Finish(TEXT("The completed BT Episode needs accepted decisions, all original player HP attributed to Boss damage and exported telemetry."));
 				}
 				UE_LOG(LogAesirWarden, Display,
-					TEXT("MATCH_MAIN_SMOKE_COMBAT_END: episode=%s decisions=%d accepted=%d rejected=%d damage_dealt=%.1f damage_received=%.1f telemetry=%s"),
+					TEXT("MATCH_MAIN_SMOKE_COMBAT_END: episode=%s decisions=%d accepted=%d rejected=%d damage_dealt=%.1f damage_received=%.1f verified_boss_damage=%.1f telemetry=%s"),
 					*EpisodeId, Summary.DecisionCount, Summary.AcceptedActionCount, Summary.RejectedActionCount,
-					Summary.DamageDealt, Summary.DamageReceived, *EpisodeFile);
+					Summary.DamageDealt, Summary.DamageReceived, VerifiedBossDamage, *EpisodeFile);
 			}
 			else
 			{
@@ -368,6 +417,7 @@ private:
 
 	bool Tick(float)
 	{
+		if (bDamageSourceFailed) return Finish(TEXT("Player health loss was not fully attributed to the designated Boss Damage effect."));
 		if (!World.IsValid() || FPlatformTime::Seconds() - StartedAt > (RunCase == TEXT("BTCombat") ? 270.0 : 90.0))
 		{
 			return Finish(TEXT("Timed out waiting for Main, the result page/default focus or a rendered screenshot."));
@@ -425,7 +475,17 @@ private:
 	TWeakObjectPtr<AAesirCombatPrototypeGameMode> Mode;
 	TWeakObjectPtr<AAesirLevelFlowDirector> Director;
 	TWeakObjectPtr<AAesirBossAIController> BossController;
+	TWeakObjectPtr<UAbilitySystemComponent> ObservedPlayerASC;
 	FDelegateHandle MatchFinishedHandle;
+	FDelegateHandle DamageSourceHandle;
+	FDelegateHandle HealthSourceHandle;
+	FDelegateHandle EffectAppliedHandle;
+	FGameplayEffectContextHandle PendingDamageContext;
+	FString PendingEffect;
+	float PendingDamage = 0.0f;
+	float InitialPlayerHealth = 0.0f;
+	float VerifiedBossDamage = 0.0f;
+	bool bDamageSourceFailed = false;
 	FString Screenshot;
 	FString BossName;
 	FString EpisodeId;

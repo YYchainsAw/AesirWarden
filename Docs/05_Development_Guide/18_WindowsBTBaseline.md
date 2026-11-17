@@ -50,6 +50,14 @@ py Scripts/Project/verify_windows_baseline.py --package E:/AesirWardenBuilds/Win
 
 这三个用例调用对应 UMG 退出按钮的回调，检查引擎退出请求、无待处理地图跳转和重复结算。脚本同时核对 `UGameEngine::HandleExitCommand` 的退出来源日志及进程退出码。可用 `--only MenuQuit`、`--only VictoryQuit`、`--only DefeatQuit` 单独运行。
 
+`BTCombat` 用例观察目标 Boss 用正常 BT 动作自然击败玩家：
+
+```powershell
+py Scripts/Project/verify_windows_baseline.py --package E:/AesirWardenBuilds/WindowsBTCombat-20261117 --only BTCombat
+```
+
+测试通过菜单开始并跳过开场，在正式开战前将原始 150 HP 的玩家放到目标 Boss 前方 180 cm。随后保持玩家被动，观察 Boss 自主决策、Montage 命中窗口、实际 GAS 伤害及自然失败。记录包含每次伤害的来源、同一 Episode 的 Action/Outcome、伤害奖励事件、终局和结果页。此用例覆盖固定位置的局部战斗，手动走关和玩家攻击胜利另行记录。
+
 测试通过 GAS 调整生命值触发死亡，并调用原生入场入口。重试用例调用结果页按钮回调，覆盖连续重试两次、返回菜单和再次开局。真实操作走到入口、正常攻击打完整场 BT 战斗、帧率及第二台机器启动仍需单独记录。PPO 和 NPC 的最终验收分别归 #18、#22。
 
 ## 证据
