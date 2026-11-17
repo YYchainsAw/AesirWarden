@@ -1,6 +1,6 @@
 // Copyright (c) 2026 YYchainsAw. All rights reserved.
 
-#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+#if !UE_BUILD_SHIPPING && WITH_DEV_AUTOMATION_TESTS
 
 #include "AesirWarden.h"
 #include "Abilities/AesirAttributeSet.h"

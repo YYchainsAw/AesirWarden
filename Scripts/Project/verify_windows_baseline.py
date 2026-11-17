@@ -24,7 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, default=ROOT / "Saved/Builds/WindowsBT",
                         help="Staged Windows directory containing AesirWarden/Binaries/Win64.")
-    parser.add_argument("--only", choices=("Victory", "Defeat"))
+    parser.add_argument("--only", choices=("Victory", "Defeat", "Retry"))
     args = parser.parse_args()
     package = args.package.resolve()
     executable = package / "AesirWarden/Binaries/Win64/AesirWarden.exe"
@@ -53,9 +53,13 @@ def main():
     }
     for case in ((args.only,) if args.only else ("Victory", "Defeat")):
         log = output / f"{case}.log"
+        smoke_command = "Aesir.Match.RetrySmoke" if case == "Retry" else f"Aesir.Match.Smoke {case}"
+        marker_prefix = "MATCH_RETRY_SMOKE_" if case == "Retry" else "MATCH_MAIN_SMOKE_"
+        success_marker = (f"{marker_prefix}PASS: retries=2 returned_to_menu=true restarted=true"
+                          if case == "Retry" else f"{marker_prefix}PASS: case={case}")
         command = [str(executable), "/Game/Main", "-unattended", "-nop4", "-nosound", "-NoSplash",
                    "-RenderOffscreen", "-windowed", "-ForceRes", "-ResX=1920", "-ResY=1080",
-                   f"-AbsLog={log}", f"-ExecCmds=DisableAllScreenMessages,Aesir.Match.Smoke {case}"]
+                   f"-AbsLog={log}", f"-ExecCmds=DisableAllScreenMessages,{smoke_command}"]
         exit_code = None
         error = None
         try:
@@ -74,9 +78,8 @@ def main():
             "error": error,
             "log": str(log),
             "log_sha256": sha256(log) if log.is_file() else None,
-            "markers": [line for line in text.splitlines() if "MATCH_MAIN_SMOKE_" in line],
-            "passed": (exit_code == 0 and f"MATCH_MAIN_SMOKE_PASS: case={case}" in text
-                       and "MATCH_MAIN_SMOKE_FAIL" not in text),
+            "markers": [line for line in text.splitlines() if marker_prefix in line],
+            "passed": exit_code == 0 and success_marker in text and f"{marker_prefix}FAIL" not in text,
         }
         report["cases"][case] = result
         print(f"{case}: {'PASS' if result['passed'] else 'FAIL'} {log}", flush=True)
