@@ -25,7 +25,7 @@ def main():
     parser.add_argument("--package", type=Path, default=ROOT / "Saved/Builds/WindowsBT",
                         help="Staged Windows directory containing AesirWarden/Binaries/Win64.")
     cases = parser.add_mutually_exclusive_group()
-    cases.add_argument("--only", choices=("Victory", "Defeat", "Retry", "MenuQuit", "VictoryQuit", "DefeatQuit"))
+    cases.add_argument("--only", choices=("Victory", "Defeat", "Retry", "MenuQuit", "VictoryQuit", "DefeatQuit", "BTCombat"))
     cases.add_argument("--quit", action="store_true", help="Verify the menu and both result Quit buttons")
     args = parser.parse_args()
     package = args.package.resolve()
@@ -47,8 +47,9 @@ def main():
         "exe_sha256": sha256(executable),
         "scope": {
             "runtime": "cooked Windows Development game",
-            "death_trigger": "GAS test health adjustment",
+            "death_trigger": "normal Boss GAS attacks" if args.only == "BTCombat" else "GAS test health adjustment",
             "boss_entry": "native encounter entry",
+            "player_test_placement": args.only == "BTCombat",
             "full_manual_combat": False,
         },
         "cases": {},

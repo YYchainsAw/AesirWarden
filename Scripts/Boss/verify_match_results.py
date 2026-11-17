@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, default=Path("D:/Program Files/Epic/UE_5.8"))
-    parser.add_argument("--only", choices=("rules", "Victory", "Defeat", "Retry"))
+    parser.add_argument("--only", choices=("rules", "Victory", "Defeat", "Retry", "BTCombat"))
     args = parser.parse_args()
     binaries = args.engine / "Engine/Binaries/Win64"
     output = ROOT / "Saved/Verification/Match" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
