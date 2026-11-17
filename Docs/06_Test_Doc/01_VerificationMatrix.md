@@ -33,8 +33,8 @@ G-UC-06详规与对象不变量见[重试分析](../09_Course_Analysis/01_RetryO
 | C-08b | 重试前延迟Boss/NPC请求；新游玩恢复后再释放旧回包、旧伤害/回执 | 旧身份失效，不执行旧建议、不改变新局状态或重开旧段 | Main 和 Windows 包均验证三个旧世界死亡事件解绑。真实 Boss/NPC 在途响应待验 |
 | C-08c | 分别注入玩家/地图/组件恢复失败；再注入菜单恢复失败 | 保持禁战斗，给失败提示；可再次重试或返回菜单；菜单也无法恢复时保留重试与退出 | 未执行 |
 | C-08d | 恢复成功但未经过Boss入口；再重复经过同一入口 | 新游玩处于探索，尚不建立Boss遭遇/策略段；第一次合法入场才建立，重复触发不重复建遭遇 | Main 和 Windows 包的四次探索均无活动 Episode。首次入场创建独立 BT Episode，重复入场被拒绝 |
-| EXIT-01 | 菜单退出，检查PIE与Windows包的对应行为 | Windows目标进程结束；不把菜单点击解释为攻击，PIE停止不替代包退出证据 | 未执行 |
-| EXIT-02 | 胜利/失败结算页分别退出 | 页面提供可操作退出入口，退出不再次触发结算或重试 | 未执行 |
+| EXIT-01 | 菜单退出，检查PIE与Windows包的对应行为 | Windows目标进程结束；不把菜单点击解释为攻击，PIE停止不替代包退出证据 | 2026-11-17 Windows 包通过菜单按钮回调触发正常退出。实际进程返回 0，结算事件为 0，无待处理地图跳转。[退出证据](../07_Release/Evidence/WindowsBTQuit20261117.json) |
+| EXIT-02 | 胜利/失败结算页分别退出 | 页面提供可操作退出入口，退出不再次触发结算或重试 | 2026-11-17 Windows 胜利页和失败页均通过退出按钮回调结束进程，退出码为 0。各保留一次结算，无额外地图跳转。[退出证据](../07_Release/Evidence/WindowsBTQuit20261117.json) |
 | EXIT-03 | 服务断连/超时、恢复失败及菜单恢复失败时选择可用出口 | 网络不阻塞合法操作；菜单恢复失败仍可重试/退出，退出不等待服务返回 | 未执行 |
 
 ## RL接入与故障
@@ -109,7 +109,7 @@ TTS/VAD是已采纳的后置范围，实现及协议明确后执行相应子场�
 
 | ID | 何时执行 | 入口 | 实际结果 |
 | --- | --- | --- | --- |
-| BUILD-01 | 完整流程可用后打BT包；PPO/NPC接入后回归相应路径 | [发布检查](../07_Release/01_ReleaseChecklist.md) | Win64 Development 构建、Cook 和归档通过。[首包与营火动画修复](../07_Release/Evidence/WindowsBTBaseline20261116.json)。2026-11-17 本地集成包通过[胜败、连续重试与返回](../07_Release/Evidence/WindowsBTRetry20261117.json)。完整战斗、退出、帧率和第二台机器待验 |
+| BUILD-01 | 完整流程可用后打BT包；PPO/NPC接入后回归相应路径 | [发布检查](../07_Release/01_ReleaseChecklist.md) | Win64 Development 构建、Cook 和归档通过。[首包与营火动画修复](../07_Release/Evidence/WindowsBTBaseline20261116.json)。2026-11-17 本地集成包通过[胜败、连续重试与返回](../07_Release/Evidence/WindowsBTRetry20261117.json)及[菜单和结果页退出](../07_Release/Evidence/WindowsBTQuit20261117.json)。完整战斗、帧率和第二台机器待验 |
 | RL-COMPARE-01 | 模型/规则稳定并冻结实验条件后 | [评估方案](../08_RL_Research/03_EvaluationProtocol.md)，按纯BT/纯PPO/回退分组，独立样本及指标可追溯 | 未执行 |
 | MAGIC-01 | 符文方案确定并实现后 | [符文设计](../02_Design_Doc/GDD/05_MagicSystem.md)，不把待定槽数/成长当本次通过项 | 未执行 |
 | SAVE-01 | 确定继续游戏与持久存档需求后 | [存档设计](../02_Design_Doc/TDD/04_SaveSystem.md)，当前重试不依赖持久存档 | 未执行 |

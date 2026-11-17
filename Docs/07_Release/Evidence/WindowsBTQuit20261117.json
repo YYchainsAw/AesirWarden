@@ -1,0 +1,162 @@
+{
+  "date": "2026-11-17",
+  "timezone": "Asia/Shanghai",
+  "issue": 8,
+  "checks": [
+    "EXIT-01",
+    "EXIT-02"
+  ],
+  "engine": "UE 5.8.4 CL58902052",
+  "map": "/Game/Main",
+  "target": "Win64 Development",
+  "source": {
+    "commit": "ac5fe016932d6ff91522cd573421f4003bbb1be5",
+    "branch": "test/windows-bt-quit-verification",
+    "base_prs": {
+      "33": "a3b262ca1790e8c08fac8cfc2073c2d58dab4c3f",
+      "34": "4491ccb9b69d3201ee881025743d90ba4c750ce6"
+    }
+  },
+  "machine": {
+    "os": "Microsoft Windows 11 企业版",
+    "version": "10.0.26300",
+    "build": "26300",
+    "physical_memory_kib": 32778824,
+    "cpu": "AMD Ryzen 7 8845H w/ Radeon 780M Graphics",
+    "cpu_cores": 8,
+    "display_adapters": [
+      {
+        "name": "AMD Radeon 780M Graphics",
+        "driver": "32.0.31019.2002"
+      },
+      {
+        "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "driver": "32.0.16.2101"
+      }
+    ]
+  },
+  "build": {
+    "exit_code": 0,
+    "duration_seconds": 238.793,
+    "cooked_packages": 2899,
+    "cook_errors": 0,
+    "cook_warnings": 5,
+    "summary": {
+      "path": "Saved/Verification/Windows/20261117T020029163967Z/summary.json",
+      "sha256": "cc33ce6b66d8cc43146d980c89635273b852e54088f53453e98f44253edacab6"
+    },
+    "log": {
+      "path": "Saved/Verification/Windows/20261117T020029163967Z/BuildCookRun.log",
+      "sha256": "f33b5c2e17593dbe080035b68233250258642766b671e3760e9f43983efade08"
+    }
+  },
+  "package": {
+    "path": "E:/AesirWardenBuilds/WindowsBTQuit-20261117",
+    "file_count": 44,
+    "size_bytes": 9286485076,
+    "manifest": {
+      "path": "Saved/Verification/Windows/20261117T020029163967Z/PackageManifest.json",
+      "sha256": "e847c4e1e5471de43e6803b63dd2b7145a1505287d6978d2947502ad13433345"
+    },
+    "game_exe_sha256": "3b11ec58aac0936116a12f10c7abb74237bbb9ac779c17807659ccaa4bc853d2"
+  },
+  "assets": {
+    "file_count": 13899,
+    "manifest": {
+      "path": "Saved/Verification/Windows/20261116T065302Z/AssetManifest.json",
+      "sha256": "fd25c5af10473e4e3c089f9ba2f903529619b7c18ff7b10a8a14db5511115c15"
+    }
+  },
+  "quit": {
+    "summary": {
+      "path": "Saved/Verification/WindowsRuntime/20261117T020429063791Z/summary.json",
+      "sha256": "0b7b0065149d76530a4618fd5a0a92edf13a4abcc074a511fd749f68a0c7acac"
+    },
+    "cases": {
+      "MenuQuit": {
+        "passed": true,
+        "exit_code": 0,
+        "quit_source": "UGameEngine::HandleExitCommand",
+        "result_events": 0,
+        "no_pending_travel": true,
+        "log": {
+          "path": "Saved/Verification/WindowsRuntime/20261117T020429063791Z/MenuQuit.log",
+          "sha256": "95303940df48e4fa158c71dd828b7dc15e83cf9ee510871e27a9eeea68e3a7f7"
+        }
+      },
+      "VictoryQuit": {
+        "passed": true,
+        "exit_code": 0,
+        "quit_source": "UGameEngine::HandleExitCommand",
+        "result_events": 1,
+        "no_pending_travel": true,
+        "log": {
+          "path": "Saved/Verification/WindowsRuntime/20261117T020429063791Z/VictoryQuit.log",
+          "sha256": "fe616430c6aaac887908ac44358e7874aa6ebf13edd4907a73edbf9f0b7c5013"
+        },
+        "screenshot": {
+          "path": "E:/AesirWardenBuilds/WindowsBTQuit-20261117/AesirWarden/Saved/Verification/MainMatch/VictoryQuit-476E2ED34DDA7FC29D3B6187FD72A79F/Result.png",
+          "sha256": "b64747bc55c3f52da64fbd6f342222fd280faf81dbd02b3b9b5c6890917adca2"
+        },
+        "episode_id": "821bc2b5-4d8c-8aef-f68e-19b36d8b0b47",
+        "episode_result": "BossDefeat"
+      },
+      "DefeatQuit": {
+        "passed": true,
+        "exit_code": 0,
+        "quit_source": "UGameEngine::HandleExitCommand",
+        "result_events": 1,
+        "no_pending_travel": true,
+        "log": {
+          "path": "Saved/Verification/WindowsRuntime/20261117T020429063791Z/DefeatQuit.log",
+          "sha256": "a78168c5e98b663bd4a2aae38f00e8ac22ca45670a088a1ff1fcb88a7199d1bd"
+        },
+        "screenshot": {
+          "path": "E:/AesirWardenBuilds/WindowsBTQuit-20261117/AesirWarden/Saved/Verification/MainMatch/DefeatQuit-7C4BEDF54D76210400A999BE3E36F809/Result.png",
+          "sha256": "841e48e3d1655819f57f33c958feba9c3e013d82fb7dd80d9e6681e297f2435a"
+        },
+        "episode_id": "6addf3d7-4f83-fc58-98fa-02a3a92a6bfe",
+        "episode_result": "BossVictory"
+      }
+    }
+  },
+  "regression": {
+    "summary": {
+      "path": "Saved/Verification/WindowsRuntime/20261117T020539418698Z/summary.json",
+      "sha256": "55d49d25dbbe70ea74b734817dae1cad0ba7e605e2abe7667ee3fba2cf4b52fc"
+    },
+    "cases": {
+      "Victory": {
+        "passed": true,
+        "exit_code": 0,
+        "log": {
+          "path": "Saved/Verification/WindowsRuntime/20261117T020539418698Z/Victory.log",
+          "sha256": "7cf34543de5d7da57e1ff5672c9a578b4bacdd745a21ceb123f112858c775bf8"
+        }
+      },
+      "Defeat": {
+        "passed": true,
+        "exit_code": 0,
+        "log": {
+          "path": "Saved/Verification/WindowsRuntime/20261117T020539418698Z/Defeat.log",
+          "sha256": "4e645ae7f14724822eb91552e3267ab25e351d458447c81f71d032032e32b484"
+        }
+      }
+    }
+  },
+  "prior_retry": {
+    "path": "Docs/07_Release/Evidence/WindowsBTRetry20261117.json",
+    "sha256": "66a7b8b3bc0056d766ec03e0486bf4a4e5bf8a3254453a7bb6774ef0527225f3"
+  },
+  "scope": {
+    "button_trigger": "authored UMG OnClicked delegate",
+    "process_completion": "actual game process ended with exit code 0",
+    "result_death_trigger": "GAS test health adjustment",
+    "boss_entry": "native encounter entry",
+    "rendering": "1920x1080 offscreen",
+    "full_manual_combat": false,
+    "second_machine": false,
+    "performance_baseline": false,
+    "injected_recovery_failure": false
+  }
+}
