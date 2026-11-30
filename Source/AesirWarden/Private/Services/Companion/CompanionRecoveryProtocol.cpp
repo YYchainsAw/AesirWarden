@@ -7,7 +7,7 @@
 
 namespace CompanionRecovery
 {
-namespace
+namespace ProtocolDetail
 {
 constexpr double MaxExactJsonInteger = 9007199254740991.0;
 
@@ -217,6 +217,7 @@ bool Relationship(const TSharedPtr<FJsonObject>& Root)
 bool ParseState(const TSharedPtr<FJsonObject>& Root, const CompanionScoped::FBinding& Expected,
 	FState& Out, FString& Error)
 {
+	using namespace ProtocolDetail;
 	Out = FState{};
 	Error.Reset();
 	FState Parsed;
@@ -253,6 +254,7 @@ TSharedRef<FJsonObject> BuildReceiptArchive(const CompanionScoped::FBinding& Ori
 bool ParseReceiptArchive(const TSharedPtr<FJsonObject>& Root, const CompanionScoped::FBinding& Origin,
 	const FString& HttpRequestId, int64& OutStateVersion, bool& bOutDuplicate, FString& Error)
 {
+	using namespace ProtocolDetail;
 	OutStateVersion = 0;
 	bOutDuplicate = false;
 	Error.Reset();
@@ -274,6 +276,7 @@ bool ParseReceiptArchive(const TSharedPtr<FJsonObject>& Root, const CompanionSco
 bool ValidateHistoricalDirective(const TSharedPtr<FJsonObject>& Root, const CompanionScoped::FBinding& Origin,
 	const CompanionCombat::FReceipt& Receipt, FString& Error)
 {
+	using namespace ProtocolDetail;
 	Error.Reset();
 	FString Instance, State;
 	int64 Version = 0, Count = 0, Sequence = 0;
