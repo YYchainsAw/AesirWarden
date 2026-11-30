@@ -13,15 +13,20 @@
 #include "BrainComponent.h"
 #include "Combat/AesirHealthComponent.h"
 #include "Components/Button.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/TextBlock.h"
 #include "Containers/Ticker.h"
+#include "CoreGlobals.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Framework/AesirCombatPrototypeGameMode.h"
 #include "Framework/AesirCombatPrototypePlayerController.h"
 #include "Framework/Flow/AesirLevelFlowDirector.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/Character.h"
 #include "GameplayEffect.h"
+#include "GameplayEffectExtension.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
@@ -38,8 +43,8 @@ namespace AesirMainMatchSmoke
 class FRun final : public TSharedFromThis<FRun>
 {
 public:
-	FRun(UWorld* InWorld, EAesirMatchResult InExpected)
-		: World(InWorld), Expected(InExpected), StartedAt(FPlatformTime::Seconds())
+	FRun(UWorld* InWorld, EAesirMatchResult InExpected, const FString& InCase)
+		: World(InWorld), RunCase(InCase), Expected(InExpected), StartedAt(FPlatformTime::Seconds())
 	{
 	}
 
@@ -75,15 +80,50 @@ private:
 	{
 		Menu,
 		Exploration,
+		Combat,
 		Result,
 		Screenshot
 	};
 
-	const TCHAR* CaseName() const { return Expected == EAesirMatchResult::Victory ? TEXT("Victory") : TEXT("Defeat"); }
+	const TCHAR* CaseName() const { return *RunCase; }
+
+	bool DispatchQuit(UButton* Button, AAesirCombatPrototypeGameMode* GameMode)
+	{
+		const FWorldContext* Context = GEngine->GetWorldContextFromWorld(World.Get());
+		if (IsEngineExitRequested() || !Context || !Context->TravelURL.IsEmpty())
+		{
+			return Finish(TEXT("Quit verification needs a running game without pending travel."));
+		}
+		const EAesirLevelFlowState PhaseBefore = Director->GetFlowState();
+		const int32 EventsBefore = ResultEvents;
+		UE_LOG(LogAesirWarden, Display, TEXT("MATCH_MAIN_SMOKE_QUIT_CLICK: case=%s button=%s"),
+			CaseName(), *Button->GetName());
+		Button->OnClicked.Broadcast();
+		if (!IsEngineExitRequested() || !Context->TravelURL.IsEmpty() ||
+			Director->GetFlowState() != PhaseBefore || GameMode->GetMatchResult() != Expected ||
+			ResultEvents != EventsBefore)
+		{
+			return Finish(TEXT("The Quit button did not request engine exit without travel or another result."));
+		}
+		UE_LOG(LogAesirWarden, Display,
+			TEXT("MATCH_MAIN_SMOKE_QUIT: case=%s button=%s result_events=%d engine_exit_requested=true screenshot=%s"),
+			CaseName(), *Button->GetName(), ResultEvents, *Screenshot);
+		bFinished = true;
+		GameMode->OnMatchFinished.Remove(MatchFinishedHandle);
+		// The button's production handler owns shutdown. Returning stops only our ticker.
+		return false;
+	}
 
 	bool Finish(const TCHAR* Error = nullptr)
 	{
 		bFinished = true;
+		if (UAbilitySystemComponent* ASC = ObservedPlayerASC.Get())
+		{
+			ASC->GetGameplayAttributeValueChangeDelegate(UAesirAttributeSet::GetDamageAttribute()).Remove(DamageSourceHandle);
+			ASC->GetGameplayAttributeValueChangeDelegate(UAesirAttributeSet::GetHealthAttribute()).Remove(HealthSourceHandle);
+			ASC->OnGameplayEffectAppliedDelegateToSelf.Remove(EffectAppliedHandle);
+		}
+		ObservedPlayerASC.Reset();
 		if (AAesirCombatPrototypeGameMode* GameMode = Mode.Get())
 		{
 			GameMode->OnMatchFinished.Remove(MatchFinishedHandle);
@@ -109,6 +149,35 @@ private:
 		ReportedResult = Result;
 	}
 
+	void ObserveDamageSource(const FOnAttributeChangeData& Data)
+	{
+		if (Data.NewValue <= Data.OldValue || Data.NewValue <= 0.0f) return;
+		PendingDamage = Data.NewValue;
+		PendingDamageContext = Data.GEModData ? Data.GEModData->EffectSpec.GetContext() : FGameplayEffectContextHandle();
+		PendingEffect = Data.GEModData ? GetNameSafe(Data.GEModData->EffectSpec.Def.Get()) : TEXT("None");
+	}
+
+	void ObserveHealthSource(const FOnAttributeChangeData& Data)
+	{
+		if (Data.NewValue >= Data.OldValue) return;
+		AActor* Boss = Mode.IsValid() ? Mode->GetMatchBoss() : nullptr;
+		const float LostHealth = Data.OldValue - Data.NewValue;
+		const bool bFromBoss = Boss && PendingDamageContext.GetInstigator() == Boss && PendingDamageContext.GetEffectCauser() == Boss;
+		const bool bAttributed = bFromBoss && PendingDamage > 0.0f && FMath::IsNearlyEqual(LostHealth, FMath::Min(PendingDamage, Data.OldValue));
+		bDamageSourceFailed |= !bAttributed;
+		if (bAttributed) VerifiedBossDamage += LostHealth;
+		UE_LOG(LogAesirWarden, Display,
+			TEXT("MATCH_MAIN_SMOKE_DAMAGE_SOURCE: before=%.1f after=%.1f raw_damage=%.1f instigator=%s causer=%s effect=%s attributed=%s verified_total=%.1f"),
+			Data.OldValue, Data.NewValue, PendingDamage, *GetPathNameSafe(PendingDamageContext.GetInstigator()),
+			*GetPathNameSafe(PendingDamageContext.GetEffectCauser()), *PendingEffect, bAttributed ? TEXT("true") : TEXT("false"), VerifiedBossDamage);
+		PendingDamage = 0.0f;
+	}
+
+	void ClearPendingDamage(UAbilitySystemComponent*, const FGameplayEffectSpec& Spec, FActiveGameplayEffectHandle)
+	{
+		if (Spec.GetContext() == PendingDamageContext && GetNameSafe(Spec.Def.Get()) == PendingEffect) PendingDamage = 0.0f;
+	}
+
 	bool BeginMatch(AAesirCombatPrototypeGameMode* GameMode, AAesirCombatPrototypePlayerController* Controller)
 	{
 		AActor* Boss = GameMode->GetMatchBoss();
@@ -131,6 +200,40 @@ private:
 		{
 			return Finish(TEXT("The selected actor needs a living initialized GAS health component."));
 		}
+		if (RunCase == TEXT("BTCombat"))
+		{
+			auto* Player = Cast<ACharacter>(Controller->GetPawn());
+			const auto* BossCharacter = Cast<ACharacter>(Boss);
+			const auto* BossHealth = Boss->FindComponentByClass<UAesirHealthComponent>();
+			if (!Player || !BossCharacter || !BossHealth || !FMath::IsNearlyEqual(ASC->GetNumericAttribute(HealthAttribute), 150.0f))
+			{
+				return Finish(TEXT("BTCombat requires the authored player with its original 150 HP."));
+			}
+			const FVector Forward = Boss->GetActorForwardVector().GetSafeNormal2D();
+			FVector CombatStart = Boss->GetActorLocation() + Forward * 180.0f;
+			CombatStart.Z += Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()
+				- BossCharacter->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+			if (!Player->TeleportTo(CombatStart, (-Forward).Rotation()))
+			{
+				return Finish(TEXT("Collision prevented placement at the Boss encounter test position."));
+			}
+			Controller->SetControlRotation((-Forward).Rotation());
+			InitialPlayerHealth = ASC->GetNumericAttribute(HealthAttribute);
+			if (!FMath::IsNearlyEqual(InitialPlayerHealth, 150.0f))
+			{
+				return Finish(TEXT("The combat placement changed the player's original 150 HP."));
+			}
+			ObservedPlayerASC = ASC;
+			DamageSourceHandle = ASC->GetGameplayAttributeValueChangeDelegate(UAesirAttributeSet::GetDamageAttribute())
+				.AddSP(AsShared(), &FRun::ObserveDamageSource);
+			HealthSourceHandle = ASC->GetGameplayAttributeValueChangeDelegate(HealthAttribute)
+				.AddSP(AsShared(), &FRun::ObserveHealthSource);
+			EffectAppliedHandle = ASC->OnGameplayEffectAppliedDelegateToSelf.AddSP(AsShared(), &FRun::ClearPendingDamage);
+			UE_LOG(LogAesirWarden, Display,
+				TEXT("MATCH_MAIN_SMOKE_COMBAT_SETUP: player=%s boss=%s player_hp=%.1f boss_hp=%.1f test_placement=true"),
+				*Player->GetActorLocation().ToCompactString(), *Boss->GetActorLocation().ToCompactString(),
+				ASC->GetNumericAttribute(HealthAttribute), BossHealth->GetCurrentHealth());
+		}
 		if (!Director->BeginBossCombat(Boss) || Director->GetFlowState() != EAesirLevelFlowState::BossCombat)
 		{
 			return Finish(TEXT("Main cannot begin the designated Boss encounter."));
@@ -145,6 +248,17 @@ private:
 		}
 		UE_LOG(LogAesirWarden, Display, TEXT("MATCH_MAIN_SMOKE_ENCOUNTER: case=%s boss=%s loser=%s episode=%s"),
 			CaseName(), *BossName, *Loser->GetPathName(), *EpisodeId);
+		if (RunCase == TEXT("BTCombat"))
+		{
+			if (Telemetry->GetEpisodeSummary().PolicySource != EAesirBossPolicySource::BehaviorTree)
+			{
+				return Finish(TEXT("BTCombat requires the authored Behavior Tree policy."));
+			}
+			CombatStartedAt = FPlatformTime::Seconds();
+			DeathFrame = GFrameCounter;
+			Stage = EStage::Combat;
+			return true;
+		}
 
 		// Exercise the actual character GAS delegate and match adjudication. A
 		// direct match/Flow setter would bypass the death path being verified.
@@ -160,6 +274,41 @@ private:
 		}
 		Stage = EStage::Result;
 		return true;
+	}
+
+	bool ObserveCombat(AAesirCombatPrototypeGameMode* GameMode, AAesirCombatPrototypePlayerController* Controller)
+	{
+		if (GameMode->GetMatchResult() != EAesirMatchResult::None)
+		{
+			Stage = EStage::Result;
+			return VerifyResult(GameMode, Controller);
+		}
+		const auto* BossAI = BossController.Get();
+		const auto* Telemetry = BossAI ? BossAI->GetBossTelemetryComponent() : nullptr;
+		const APawn* Player = Controller->GetPawn();
+		const auto* PlayerHealth = Player ? Player->FindComponentByClass<UAesirHealthComponent>() : nullptr;
+		const auto* Boss = GameMode->GetMatchBoss();
+		const auto* BossHealth = Boss ? Boss->FindComponentByClass<UAesirHealthComponent>() : nullptr;
+		if (!Telemetry || !Telemetry->IsEpisodeActive() || !PlayerHealth || !BossHealth ||
+			Director->GetFlowState() != EAesirLevelFlowState::BossCombat)
+		{
+			return Finish(TEXT("The live BT encounter lost a fighter, telemetry or its combat phase."));
+		}
+		const double Now = FPlatformTime::Seconds();
+		if (Now - LastCombatReportAt >= 10.0)
+		{
+			LastCombatReportAt = Now;
+			const FAesirBossEpisodeSummary Summary = Telemetry->GetEpisodeSummary();
+			UE_LOG(LogAesirWarden, Display,
+				TEXT("MATCH_MAIN_SMOKE_COMBAT: elapsed=%.1f player_hp=%.1f boss_hp=%.1f distance=%.1f decisions=%d accepted=%d rejected=%d damage_dealt=%.1f damage_received=%.1f brain_running=%d"),
+				Now - CombatStartedAt, PlayerHealth->GetCurrentHealth(), BossHealth->GetCurrentHealth(),
+				Boss->GetDistanceTo(Player), Summary.DecisionCount, Summary.AcceptedActionCount,
+				Summary.RejectedActionCount, Summary.DamageDealt, Summary.DamageReceived,
+				BossAI->GetBrainComponent() && BossAI->GetBrainComponent()->IsRunning());
+		}
+		return Now - CombatStartedAt > 180.0
+			? Finish(TEXT("BTCombat did not reach a natural terminal result within 180 seconds; inspect combat progress and telemetry."))
+			: true;
 	}
 
 	bool VerifyResult(AAesirCombatPrototypeGameMode* GameMode, AAesirCombatPrototypePlayerController* Controller)
@@ -191,7 +340,7 @@ private:
 		}
 		const UButton* Retry = Cast<UButton>(Widget->GetWidgetFromName(TEXT("BTN_Restart")));
 		const UButton* Return = Cast<UButton>(Widget->GetWidgetFromName(TEXT("BTN_ReturnToMenu")));
-		const UButton* Quit = Cast<UButton>(Widget->GetWidgetFromName(TEXT("BTN_Quit")));
+		UButton* Quit = Cast<UButton>(Widget->GetWidgetFromName(TEXT("BTN_Quit")));
 		const UTextBlock* Label = Cast<UTextBlock>(Widget->GetWidgetFromName(TEXT("TXT_Result")));
 		const FText ExpectedLabel = Expected == EAesirMatchResult::Victory
 			? NSLOCTEXT("AesirResult", "Victory", "VICTORY") : NSLOCTEXT("AesirResult", "Defeat", "DEFEAT");
@@ -221,33 +370,55 @@ private:
 		if (!Retry->HasUserFocus(Controller)) { return true; }
 		if (Stage == EStage::Result)
 		{
-			AActor* Survivor = Expected == EAesirMatchResult::Victory
-				? static_cast<AActor*>(Controller->GetPawn()) : GameMode->GetMatchBoss();
-			auto* ASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Survivor);
-			if (!ASC) { return Finish(TEXT("Cannot verify late damage on the surviving fighter.")); }
-			const FGameplayAttribute Health = UAesirAttributeSet::GetHealthAttribute();
-			const float Before = ASC->GetNumericAttribute(Health);
-			auto* LateDamage = NewObject<UGameplayEffect>();
-			LateDamage->DurationPolicy = EGameplayEffectDurationType::Instant;
-			FGameplayModifierInfo& Modifier = LateDamage->Modifiers.AddDefaulted_GetRef();
-			Modifier.Attribute = UAesirAttributeSet::GetDamageAttribute();
-			Modifier.ModifierOp = EGameplayModOp::Additive;
-			Modifier.ModifierMagnitude = FScalableFloat(25.0f);
-			ASC->ApplyGameplayEffectToSelf(LateDamage, 1.0f, ASC->MakeEffectContext());
-			if (Before <= 0.0f || ASC->GetNumericAttribute(Health) != Before || ResultEvents != 1)
+			if (RunCase == TEXT("BTCombat"))
 			{
-				return Finish(TEXT("A late GAS damage effect changed health or duplicated the terminal result."));
+				const FAesirBossEpisodeSummary Summary = Telemetry->GetEpisodeSummary();
+				const FString EpisodeFile = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()
+					/ TEXT("AesirTelemetry/BossEpisodes") / (EpisodeId + TEXT(".json")));
+				if (Summary.PolicySource != EAesirBossPolicySource::BehaviorTree || Summary.DecisionCount <= 0 ||
+					Summary.AcceptedActionCount <= 0 || Summary.DamageDealt <= 0.0f ||
+					bDamageSourceFailed || !FMath::IsNearlyEqual(VerifiedBossDamage, InitialPlayerHealth) ||
+					IFileManager::Get().FileSize(*EpisodeFile) <= 0)
+				{
+					return Finish(TEXT("The completed BT Episode needs accepted decisions, all original player HP attributed to Boss damage and exported telemetry."));
+				}
+				UE_LOG(LogAesirWarden, Display,
+					TEXT("MATCH_MAIN_SMOKE_COMBAT_END: episode=%s decisions=%d accepted=%d rejected=%d damage_dealt=%.1f damage_received=%.1f verified_boss_damage=%.1f telemetry=%s"),
+					*EpisodeId, Summary.DecisionCount, Summary.AcceptedActionCount, Summary.RejectedActionCount,
+					Summary.DamageDealt, Summary.DamageReceived, VerifiedBossDamage, *EpisodeFile);
+			}
+			else
+			{
+				AActor* Survivor = Expected == EAesirMatchResult::Victory
+					? static_cast<AActor*>(Controller->GetPawn()) : GameMode->GetMatchBoss();
+				auto* ASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Survivor);
+				if (!ASC) { return Finish(TEXT("Cannot verify late damage on the surviving fighter.")); }
+				const FGameplayAttribute Health = UAesirAttributeSet::GetHealthAttribute();
+				const float Before = ASC->GetNumericAttribute(Health);
+				auto* LateDamage = NewObject<UGameplayEffect>();
+				LateDamage->DurationPolicy = EGameplayEffectDurationType::Instant;
+				FGameplayModifierInfo& Modifier = LateDamage->Modifiers.AddDefaulted_GetRef();
+				Modifier.Attribute = UAesirAttributeSet::GetDamageAttribute();
+				Modifier.ModifierOp = EGameplayModOp::Additive;
+				Modifier.ModifierMagnitude = FScalableFloat(25.0f);
+				ASC->ApplyGameplayEffectToSelf(LateDamage, 1.0f, ASC->MakeEffectContext());
+				if (Before <= 0.0f || ASC->GetNumericAttribute(Health) != Before || ResultEvents != 1)
+				{
+					return Finish(TEXT("A late GAS damage effect changed health or duplicated the terminal result."));
+				}
 			}
 			FScreenshotRequest::RequestScreenshot(Screenshot, true, false);
 			Stage = EStage::Screenshot;
 			return true;
 		}
-		return IFileManager::Get().FileSize(*Screenshot) > 0 ? Finish() : true;
+		if (IFileManager::Get().FileSize(*Screenshot) <= 0) { return true; }
+		return RunCase.EndsWith(TEXT("Quit")) ? DispatchQuit(Quit, GameMode) : Finish();
 	}
 
 	bool Tick(float)
 	{
-		if (!World.IsValid() || FPlatformTime::Seconds() - StartedAt > 90.0)
+		if (bDamageSourceFailed) return Finish(TEXT("Player health loss was not fully attributed to the designated Boss Damage effect."));
+		if (!World.IsValid() || FPlatformTime::Seconds() - StartedAt > (RunCase == TEXT("BTCombat") ? 270.0 : 90.0))
 		{
 			return Finish(TEXT("Timed out waiting for Main, the result page/default focus or a rendered screenshot."));
 		}
@@ -270,6 +441,18 @@ private:
 			if (!Start || !Start->GetIsEnabled()) { return true; }
 			Mode = GameMode;
 			MatchFinishedHandle = GameMode->OnMatchFinished.AddSP(AsShared(), &FRun::OnMatchFinished);
+			if (Expected == EAesirMatchResult::None)
+			{
+				UButton* Quit = Cast<UButton>(Menus[0]->GetWidgetFromName(TEXT("Btn_Quit")));
+				if (!Menus[0]->IsInViewport() || !Menus[0]->IsVisible() || !Quit ||
+					!Quit->IsVisible() || !Quit->GetIsEnabled() || !Controller->bShowMouseCursor ||
+					!Controller->IsMoveInputIgnored() || !Controller->IsLookInputIgnored() ||
+					GameMode->GetMatchResult() != EAesirMatchResult::None || ResultEvents != 0)
+				{
+					return Finish(TEXT("The prepared Main menu must expose Quit with gameplay input locked."));
+				}
+				return DispatchQuit(Quit, GameMode);
+			}
 			if (!Director->RequestStartGame()) { return Finish(TEXT("The prepared Main menu rejected Start.")); }
 			Stage = EStage::Exploration;
 			return true;
@@ -284,6 +467,7 @@ private:
 			return Phase == EAesirLevelFlowState::Exploration && Controller->GetPawn()
 				? BeginMatch(GameMode, Controller) : true;
 		}
+		if (Stage == EStage::Combat) { return ObserveCombat(GameMode, Controller); }
 		return VerifyResult(GameMode, Controller);
 	}
 
@@ -291,14 +475,27 @@ private:
 	TWeakObjectPtr<AAesirCombatPrototypeGameMode> Mode;
 	TWeakObjectPtr<AAesirLevelFlowDirector> Director;
 	TWeakObjectPtr<AAesirBossAIController> BossController;
+	TWeakObjectPtr<UAbilitySystemComponent> ObservedPlayerASC;
 	FDelegateHandle MatchFinishedHandle;
+	FDelegateHandle DamageSourceHandle;
+	FDelegateHandle HealthSourceHandle;
+	FDelegateHandle EffectAppliedHandle;
+	FGameplayEffectContextHandle PendingDamageContext;
+	FString PendingEffect;
+	float PendingDamage = 0.0f;
+	float InitialPlayerHealth = 0.0f;
+	float VerifiedBossDamage = 0.0f;
+	bool bDamageSourceFailed = false;
 	FString Screenshot;
 	FString BossName;
 	FString EpisodeId;
+	FString RunCase;
 	EAesirMatchResult Expected;
 	EAesirMatchResult ReportedResult = EAesirMatchResult::None;
 	EStage Stage = EStage::Menu;
 	double StartedAt;
+	double CombatStartedAt = 0.0;
+	double LastCombatReportAt = 0.0;
 	uint64 DeathFrame = 0;
 	int32 ResultEvents = 0;
 	bool bSkippedOpening = false;
@@ -309,7 +506,7 @@ TSharedPtr<FRun> ActiveRun;
 
 FAutoConsoleCommandWithWorldAndArgs RunCommand(
 	TEXT("Aesir.Match.Smoke"),
-	TEXT("Aesir.Match.Smoke Victory|Defeat. Verify the authored Main result page and exit the standalone -game process."),
+	TEXT("Aesir.Match.Smoke Victory|Defeat|MenuQuit|VictoryQuit|DefeatQuit|BTCombat. Verify Main results, Quit buttons or natural BT combat."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		if (GIsEditor || !World || World->WorldType != EWorldType::Game)
@@ -322,16 +519,27 @@ FAutoConsoleCommandWithWorldAndArgs RunCommand(
 			UE_LOG(LogAesirWarden, Warning, TEXT("A Main match smoke test is already running."));
 			return;
 		}
-		if (Args.Num() != 1 || (!Args[0].Equals(TEXT("Victory"), ESearchCase::IgnoreCase) &&
-			!Args[0].Equals(TEXT("Defeat"), ESearchCase::IgnoreCase)))
+		const TArray<FString> Cases = { TEXT("Victory"), TEXT("Defeat"), TEXT("MenuQuit"), TEXT("VictoryQuit"), TEXT("DefeatQuit"), TEXT("BTCombat") };
+		const FString* RunCase = Args.Num() == 1 ? Cases.FindByPredicate([&Args](const FString& Candidate)
 		{
-			UE_LOG(LogAesirWarden, Error, TEXT("MATCH_MAIN_SMOKE_FAIL: expected one argument, Victory or Defeat."));
+			return Candidate.Equals(Args[0], ESearchCase::IgnoreCase);
+		}) : nullptr;
+		if (!RunCase)
+		{
+			UE_LOG(LogAesirWarden, Error, TEXT("MATCH_MAIN_SMOKE_FAIL: expected Victory, Defeat, MenuQuit, VictoryQuit, DefeatQuit or BTCombat."));
 			FPlatformMisc::RequestExitWithStatus(false, 1);
 			return;
 		}
-		const EAesirMatchResult Expected = Args[0].Equals(TEXT("Victory"), ESearchCase::IgnoreCase)
-			? EAesirMatchResult::Victory : EAesirMatchResult::Defeat;
-		ActiveRun = MakeShared<FRun>(World, Expected);
+		EAesirMatchResult Expected = EAesirMatchResult::None;
+		if (RunCase->StartsWith(TEXT("Victory")))
+		{
+			Expected = EAesirMatchResult::Victory;
+		}
+		else if (RunCase->StartsWith(TEXT("Defeat")) || *RunCase == TEXT("BTCombat"))
+		{
+			Expected = EAesirMatchResult::Defeat;
+		}
+		ActiveRun = MakeShared<FRun>(World, Expected, *RunCase);
 		ActiveRun->Begin();
 	}));
 }
