@@ -1,6 +1,6 @@
 // Copyright (c) 2026 YYchainsAw. All rights reserved.
 
-#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+#if !UE_BUILD_SHIPPING && WITH_DEV_AUTOMATION_TESTS
 
 #include "AesirWarden.h"
 #include "Abilities/AesirAttributeSet.h"
@@ -117,7 +117,10 @@ private:
 		AAesirBossAIController* BossAI = BossPawn ? Cast<AAesirBossAIController>(BossPawn->GetController()) : nullptr;
 		if (!IsValid(BossAI)) { return true; }
 		const UAesirBossTelemetryComponent* Telemetry = BossAI->GetBossTelemetryComponent();
-		if (!Telemetry || !Telemetry->IsEpisodeActive()) { return true; }
+		if (!Telemetry || Telemetry->IsEpisodeActive())
+		{
+			return Finish(TEXT("Boss telemetry must remain dormant until the encounter starts."));
+		}
 
 		AActor* Loser = Expected == EAesirMatchResult::Victory ? Boss : static_cast<AActor*>(Controller->GetPawn());
 		UAbilitySystemComponent* ASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Loser);
@@ -136,7 +139,7 @@ private:
 		BossController = BossAI;
 		BossName = Boss->GetPathName();
 		EpisodeId = Telemetry->GetEpisodeSummary().EpisodeId;
-		if (EpisodeId.IsEmpty())
+		if (!Telemetry->IsEpisodeActive() || EpisodeId.IsEmpty())
 		{
 			return Finish(TEXT("The active Boss episode has no identity."));
 		}
@@ -311,7 +314,7 @@ FAutoConsoleCommandWithWorldAndArgs RunCommand(
 	{
 		if (GIsEditor || !World || World->WorldType != EWorldType::Game)
 		{
-			UE_LOG(LogAesirWarden, Error, TEXT("MATCH_MAIN_SMOKE_FAIL: use a standalone UnrealEditor /Game/Main -game process."));
+			UE_LOG(LogAesirWarden, Error, TEXT("MATCH_MAIN_SMOKE_FAIL: use standalone Main in an Editor -game process or a Development package."));
 			return;
 		}
 		if (ActiveRun && !ActiveRun->IsFinished())

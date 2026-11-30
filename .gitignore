@@ -3,6 +3,7 @@
 /DerivedDataCache/
 /Intermediate/
 /Saved/
+/Build/*/FileOpenOrder/*.log
 **/Binaries/
 **/Intermediate/
 
@@ -29,6 +30,9 @@ __pycache__/
 *.pem
 *.pfx
 *.key
+
+# Local Boss policy runtime, models and release inventory.
+/ThirdParty/BossPolicy/Windows/
 
 # Public repository: allow project-authored systems and selected animation setup.
 # Third-party source assets, animation sequences with licensed motion data, the

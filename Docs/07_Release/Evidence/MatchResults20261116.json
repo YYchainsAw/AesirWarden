@@ -1,166 +1,110 @@
 {
   "date": "2026-11-16",
   "timezone": "Asia/Shanghai",
-  "issue": "https://github.com/YYchainsAw/AesirWarden/issues/15",
+  "issue": 15,
+  "base": "f0c60c331f822a0fff9271a85603b32bc12dadff",
+  "branch": "fix/issue-15-match-results",
   "engine": "UE 5.8.4 CL58902052",
-  "branch": "fix/single-boss-match-results",
-  "source_head": "2adad0ad141b31148ce1216febf8f97c4b8a03ed",
-  "source_worktree_dirty": true,
-  "source_sha256": {
+  "build": {
+    "target": "AesirWardenEditor Win64 Development",
+    "result": "Succeeded",
+    "actions": 19,
+    "duration_seconds": 93.05
+  },
+  "runner": "py -3.11 Scripts/Boss/verify_match_results.py",
+  "rules": [
+    {
+      "fullTestPath": "Aesir.Match.Rules.ObjectiveVictory",
+      "state": "Success",
+      "warnings": 3,
+      "errors": 0
+    },
+    {
+      "fullTestPath": "Aesir.Match.Rules.OrdinaryEnemyIgnored",
+      "state": "Success",
+      "warnings": 2,
+      "errors": 0
+    },
+    {
+      "fullTestPath": "Aesir.Match.Rules.PlayerDefeat",
+      "state": "Success",
+      "warnings": 2,
+      "errors": 0
+    },
+    {
+      "fullTestPath": "Aesir.Match.Rules.ReplaceDynamicObjective",
+      "state": "Success",
+      "warnings": 2,
+      "errors": 0
+    },
+    {
+      "fullTestPath": "Aesir.Match.Rules.SimultaneousBossFirst",
+      "state": "Success",
+      "warnings": 2,
+      "errors": 0
+    },
+    {
+      "fullTestPath": "Aesir.Match.Rules.SimultaneousPlayerFirst",
+      "state": "Success",
+      "warnings": 2,
+      "errors": 0
+    }
+  ],
+  "main": {
+    "Victory": {
+      "result": "Success",
+      "result_events": 1,
+      "viewport_count": 1,
+      "retry_focused": true,
+      "episode_id": "d93ae8a9-4aae-a588-e35b-1585fb471ab5",
+      "screenshot": "Saved/Verification/MainMatch/Victory-1AEAE9AB4EBBC6C47593D28AEEBB1A2C/Result.png",
+      "screenshot_sha256": "a7183f8ea3c7fa6c04eb6d12bf4df5127008a232ec900cd2e6f0477c64e4b227",
+      "log": "Saved/Verification/Match/20261116T030510223331Z/Victory.log"
+    },
+    "Defeat": {
+      "result": "Success",
+      "result_events": 1,
+      "viewport_count": 1,
+      "retry_focused": true,
+      "episode_id": "acec88b9-4187-5520-05e1-10b3050b1c90",
+      "screenshot": "Saved/Verification/MainMatch/Defeat-1F7E7C5A42FEBD0BB681E385F6A6279B/Result.png",
+      "screenshot_sha256": "5dc0fef08512b02b497aff5b81a00890451050abd120fea77c6983285be3c595",
+      "log": "Saved/Verification/Match/20261116T030510223331Z/Defeat.log"
+    }
+  },
+  "raw_report": "Saved/Verification/Match/20261116T030510223331Z/summary.json",
+  "main_game_mode_sha256": "36deef0316581bb7e0418779ffb5e65134140e52e6df55038ac1f3c4819b48d7",
+  "main_player_controller_sha256": "e65431356ee21101add1e458ef5fd9fad6a29a8dbbd5e7bdeaa3750fde0b8567",
+  "verified_file_sha256": {
+    "Content/Aesir/UI/Results/WBP_CombatResult.uasset": "bcda9c24aa056f99b4df10bfe1ce5b12626be01b69a1658779d08c3829f3c366",
+    "Scripts/Boss/verify_match_results.py": "0bc0b1e6995be396107a254838854084fda0672613a088e7366197cbcff5f2e8",
+    "Scripts/Editor/setup_main_match_boss.py": "7ee4b7aa1453a5ac019334402f69042d27805900ebdcdc73d2ea989729913b83",
+    "Scripts/Editor/setup_match_results.py": "10b219cbce1478b669169070a5318e0592bfd8369cecd1f893064eeab43c84fc",
     "Source/AesirWarden/Private/AI/Boss/AesirBossAIController.cpp": "a80707240f1b304717d37676c2eb7b6b58068e718a602e5a143130a4d554a895",
-    "Source/AesirWarden/Public/AI/Boss/AesirBossAIController.h": "4bcd49be2b17753fc67c4bb4aeffd31a2809ae4d9b912c459f5882c04b73c768",
     "Source/AesirWarden/Private/AI/Boss/AesirBossRewardComponent.cpp": "4e2e609e3cd683edce298113fef7eca3e2e59a937b0c5589aab812f7334b180b",
     "Source/AesirWarden/Private/Abilities/AesirAttributeSet.cpp": "22c1aac6a962c54f255a52308c7de36dcafa040c45196231b11248a36e109488",
     "Source/AesirWarden/Private/Combat/AesirCombatComponent.cpp": "1369c1ae25f70fc70d345a759439fcd637b3369b6caa606c33d60128f98ef94c",
-    "Source/AesirWarden/Private/Framework/AesirCombatPrototypeGameMode.cpp": "4522d0ce46ca9f36afa5b61d9206a951c5bb52340d5a311ead2f92ee7561f46a",
-    "Source/AesirWarden/Public/Framework/AesirCombatPrototypeGameMode.h": "8f13cea8d94da72d799056cdf7a08e64a3c6adcbcd367fce83336dd478ed05ce",
-    "Source/AesirWarden/Private/Framework/AesirCombatPrototypePlayerController.cpp": "f4c7029a5fd266952111bb0bf75d041e4182ec3e97f81f92bbf72b8f627f3414",
-    "Source/AesirWarden/Public/Framework/AesirCombatPrototypePlayerController.h": "3577f878e0649a1ec517fdd416bed24558c48ac1bbdc661bf067ec534b8b0f35",
-    "Source/AesirWarden/Private/Framework/Flow/AesirLevelFlowDirector.cpp": "5b0066f3e8ee4b25ed76c9e48c80f1e5b19c9343f2f6016d2f046d49a96dfb16",
-    "Source/AesirWarden/Public/Framework/Flow/AesirLevelFlowDirector.h": "49f8a73aa342f1aa167f595fb481940ffb80de06470ae36f44e171783cf62b20",
-    "Source/AesirWarden/Private/UI/AesirCombatResultWidget.cpp": "0d86ed32cd74a9809a7fee5729eca948b11c0fef77473f8d6fafb291b11a1217",
-    "Source/AesirWarden/Public/UI/AesirCombatResultWidget.h": "c95cecf00f6a3f25f7320da9057c0fa81e2617b332716dd1d508faae414ff06a",
     "Source/AesirWarden/Private/Editor/AesirMatchResultEditorLibrary.cpp": "9ac45700dffe7ee82ef2c0799fdaf0ca3dbd3ab3ba0c354c459b25995303b47f",
-    "Source/AesirWarden/Public/Editor/AesirMatchResultEditorLibrary.h": "27a802d5dc27ca34a8c4e97a433032561283b3bee582453b997f04150e426912",
+    "Source/AesirWarden/Private/Framework/AesirCombatPrototypeGameMode.cpp": "1e6e21933d4d58f176f846d7971ee196422c9fc43c620081055720fa74e34968",
+    "Source/AesirWarden/Private/Framework/AesirCombatPrototypePlayerController.cpp": "004c07ec402f5b05558c452bb7bc94cc8797b93e5c46527b92ca6be6bd4ca138",
+    "Source/AesirWarden/Private/Framework/Flow/AesirLevelFlowDirector.cpp": "4e80b4769eba9275b081cfe48ba97c51d958bd3d9876eb079aad509c65c0efe6",
     "Source/AesirWarden/Private/Tests/AesirMainMatchSmoke.cpp": "c74da808a5e1cccda662157f5f4a3917285e14b73fa26f33efa242ecc7323be7",
     "Source/AesirWarden/Private/Tests/AesirMatchResultTests.cpp": "ec1102795d4aad0f891798988e86dde8f01a182d592b48303fead658591054fe",
     "Source/AesirWarden/Private/Tests/AesirMatchTestGameMode.h": "cd60e75ab3808267b4fcce649fd01daac2170cbfc4f47cbcc4d6b01f48d76c0e",
-    "Scripts/Boss/verify_match_results.py": "0bc0b1e6995be396107a254838854084fda0672613a088e7366197cbcff5f2e8",
-    "Scripts/Editor/setup_match_results.py": "10b219cbce1478b669169070a5318e0592bfd8369cecd1f893064eeab43c84fc",
-    "Scripts/Editor/setup_main_match_boss.py": "7ee4b7aa1453a5ac019334402f69042d27805900ebdcdc73d2ea989729913b83"
-  },
-  "build": {
-    "path": "Saved\\Verification\\Match\\ContrastBuild.log",
-    "sha256": "bcc6c2d95eab824d8deeccbe279b6214e2a1ab6a75f85bee56448f308fbf9984"
-  },
-  "widget_setup": {
-    "path": "Saved\\Verification\\Match\\ResultWidgetSetup\\20261116T023725891703Z\\setup-result.json",
-    "sha256": "458f9b04f22c8927f9223fcc71e06c5783a0228ed6d47c1ca70304df1ed7feb5"
-  },
-  "objective_setup": {
-    "path": "Saved\\Verification\\Match\\MainObjective\\20261116T022851562518Z\\setup-result.json",
-    "sha256": "2f312bb14647948133a62c9439945d214e0d8b86a807ac5f43a5cb8de01651c7"
-  },
-  "widget_asset": {
-    "path": "Content\\Aesir\\UI\\Results\\WBP_CombatResult.uasset",
-    "sha256": "bcda9c24aa056f99b4df10bfe1ce5b12626be01b69a1658779d08c3829f3c366"
-  },
-  "private_objective_asset": {
-    "path": "Content\\__ExternalActors__\\Main\\A\\2N\\ORCIBKVER8BZVS28A66K14.uasset",
-    "sha256": "faffeaf9178b6a721076b027ba5caaad30e1284ebf06a1584274bc8bed2e4ff5"
-  },
-  "main_objective": "BP_AesirBoss3",
-  "results": {
-    "rules": {
-      "exit_code": 0,
-      "log": {
-        "path": "Saved\\Verification\\Match\\20261116T023921238618Z\\rules.log",
-        "sha256": "aac3fcac76ffc8cc63f3420ee7bd3206dfb3dd65af70d4c5f08b2cec69b3e199"
-      },
-      "passed": true,
-      "tests": [
-        {
-          "fullTestPath": "Aesir.Match.Rules.ObjectiveVictory",
-          "state": "Success",
-          "warnings": 3,
-          "errors": 0
-        },
-        {
-          "fullTestPath": "Aesir.Match.Rules.OrdinaryEnemyIgnored",
-          "state": "Success",
-          "warnings": 2,
-          "errors": 0
-        },
-        {
-          "fullTestPath": "Aesir.Match.Rules.PlayerDefeat",
-          "state": "Success",
-          "warnings": 2,
-          "errors": 0
-        },
-        {
-          "fullTestPath": "Aesir.Match.Rules.ReplaceDynamicObjective",
-          "state": "Success",
-          "warnings": 2,
-          "errors": 0
-        },
-        {
-          "fullTestPath": "Aesir.Match.Rules.SimultaneousBossFirst",
-          "state": "Success",
-          "warnings": 2,
-          "errors": 0
-        },
-        {
-          "fullTestPath": "Aesir.Match.Rules.SimultaneousPlayerFirst",
-          "state": "Success",
-          "warnings": 2,
-          "errors": 0
-        }
-      ]
-    },
-    "Victory": {
-      "exit_code": 0,
-      "log": {
-        "path": "Saved\\Verification\\Match\\20261116T023921238618Z\\Victory.log",
-        "sha256": "9c95b1ddad9cc579996ae0033ccb6c535524a20463e935e3e090b3b6c4bb06aa"
-      },
-      "passed": true,
-      "markers": [
-        "[2026.11.16-02.40.07:057][  0]LogAesirWarden: Display: MATCH_MAIN_SMOKE_BEGIN: case=Victory screenshot=D:/YYchainsaw/Unreal-Projects/AesirWarden/Saved/Verification/MainMatch/Victory-0FB44BF04444BDBB4DDECABC6E6F9DB2/Result.png",
-        "[2026.11.16-02.40.07:777][  3]LogAesirWarden: Display: MATCH_MAIN_SMOKE_ENCOUNTER: case=Victory boss=/Game/Main/B1QKTTM5F4OYZH7M6FIFTSSBV.Main:PersistentLevel.BP_AesirBoss_C_UAID_B025AA7DC8C06C0F03_1654060213 loser=/Game/Main/B1QKTTM5F4OYZH7M6FIFTSSBV.Main:PersistentLevel.BP_AesirBoss_C_UAID_B025AA7DC8C06C0F03_1654060213 episode=462742c6-4f8a-c249-49fe-5ab7af9b764e",
-        "[2026.11.16-02.40.08:884][  5]LogAesirWarden: Display: MATCH_MAIN_SMOKE_PASS: case=Victory boss=/Game/Main/B1QKTTM5F4OYZH7M6FIFTSSBV.Main:PersistentLevel.BP_AesirBoss_C_UAID_B025AA7DC8C06C0F03_1654060213 episode=462742c6-4f8a-c249-49fe-5ab7af9b764e viewport_count=1 result_events=1 retry_focused=true screenshot=D:/YYchainsaw/Unreal-Projects/AesirWarden/Saved/Verification/MainMatch/Victory-0FB44BF04444BDBB4DDECABC6E6F9DB2/Result.png"
-      ],
-      "screenshot": {
-        "path": "Saved\\Verification\\MainMatch\\Victory-0FB44BF04444BDBB4DDECABC6E6F9DB2\\Result.png",
-        "sha256": "42411ada62aac3c6f46c7ed3f259c971b32a730e1b68a1d446711a0058c4e32c"
-      },
-      "episode_id": "462742c6-4f8a-c249-49fe-5ab7af9b764e"
-    },
-    "Defeat": {
-      "exit_code": 0,
-      "log": {
-        "path": "Saved\\Verification\\Match\\20261116T023921238618Z\\Defeat.log",
-        "sha256": "ca3f000280dbe145acfb610abf0af0a8a055870577b55db68d9644b44c23a778"
-      },
-      "passed": true,
-      "markers": [
-        "[2026.11.16-02.40.36:195][  0]LogAesirWarden: Display: MATCH_MAIN_SMOKE_BEGIN: case=Defeat screenshot=D:/YYchainsaw/Unreal-Projects/AesirWarden/Saved/Verification/MainMatch/Defeat-04D96FFA4797043B2FF5789785365591/Result.png",
-        "[2026.11.16-02.40.37:087][  3]LogAesirWarden: Display: MATCH_MAIN_SMOKE_ENCOUNTER: case=Defeat boss=/Game/Main/B1QKTTM5F4OYZH7M6FIFTSSBV.Main:PersistentLevel.BP_AesirBoss_C_UAID_B025AA7DC8C06C0F03_1654060213 loser=/Game/Main.Main:PersistentLevel.BP_AesirPlayerCharacter_C_0 episode=043aa7ca-4eb1-91c7-3759-efab53676f05",
-        "[2026.11.16-02.40.37:864][  5]LogAesirWarden: Display: MATCH_MAIN_SMOKE_PASS: case=Defeat boss=/Game/Main/B1QKTTM5F4OYZH7M6FIFTSSBV.Main:PersistentLevel.BP_AesirBoss_C_UAID_B025AA7DC8C06C0F03_1654060213 episode=043aa7ca-4eb1-91c7-3759-efab53676f05 viewport_count=1 result_events=1 retry_focused=true screenshot=D:/YYchainsaw/Unreal-Projects/AesirWarden/Saved/Verification/MainMatch/Defeat-04D96FFA4797043B2FF5789785365591/Result.png"
-      ],
-      "screenshot": {
-        "path": "Saved\\Verification\\MainMatch\\Defeat-04D96FFA4797043B2FF5789785365591\\Result.png",
-        "sha256": "31d8afb7129b9b9b3f5ee77917a2d5a0d74a9e201e1efa691e35e22007441530"
-      },
-      "episode_id": "043aa7ca-4eb1-91c7-3759-efab53676f05"
-    }
-  },
-  "raw_report": {
-    "path": "Saved\\Verification\\Match\\20261116T023921238618Z\\summary.json",
-    "sha256": "e53b88f31a48c6f29f3709ee4e16a97cbdcc625361e54f7e162c935ba47ef888"
-  },
-  "raw_automation": {
-    "path": "Saved\\Verification\\Match\\20261116T023921238618Z\\Automation\\index.json",
-    "sha256": "d140e91c72685ad38563293205b343b6ea7439ce8b0da12a586b21ead253aef9"
-  },
-  "policy_regression": {
-    "passed": true,
-    "tests": 16,
-    "report": {
-      "path": "Saved\\Verification\\BossPolicy\\20261116T023542148945Z\\summary.json",
-      "sha256": "7ec240ac988e2297f6bd0c1495d33104834e0e95349886f72bbaa0caa73faf95"
-    }
+    "Source/AesirWarden/Private/UI/AesirCombatResultWidget.cpp": "0d86ed32cd74a9809a7fee5729eca948b11c0fef77473f8d6fafb291b11a1217",
+    "Source/AesirWarden/Public/AI/Boss/AesirBossAIController.h": "4bcd49be2b17753fc67c4bb4aeffd31a2809ae4d9b912c459f5882c04b73c768",
+    "Source/AesirWarden/Public/Editor/AesirMatchResultEditorLibrary.h": "27a802d5dc27ca34a8c4e97a433032561283b3bee582453b997f04150e426912",
+    "Source/AesirWarden/Public/Framework/AesirCombatPrototypeGameMode.h": "adbfc6eb2118b8f5551b649ac30c67b483b8fc9f8a02766f1f04813072cd1287",
+    "Source/AesirWarden/Public/Framework/AesirCombatPrototypePlayerController.h": "3577f878e0649a1ec517fdd416bed24558c48ac1bbdc661bf067ec534b8b0f35",
+    "Source/AesirWarden/Public/Framework/Flow/AesirLevelFlowDirector.h": "e51cbfb4cf8eb98b03d3467a8ab1db6419d7dbb183a7ca410c75b1f02f86f92c",
+    "Source/AesirWarden/Public/UI/AesirCombatResultWidget.h": "c95cecf00f6a3f25f7320da9057c0fa81e2617b332716dd1d508faae414ff06a"
   },
   "scope": {
-    "main_real_asset": true,
-    "offline_npc": true,
+    "npc_disabled": true,
     "death_trigger": "GAS test health adjustment",
-    "same_frame_death_orders": 2,
     "late_gas_damage_ignored": true,
-    "retry_focus": true,
-    "full_played_bt_fight": false,
+    "manual_full_fight": false,
     "button_travel_cycles": false,
-    "cooked_windows": false,
-    "real_ppo_inflight_at_end": false,
-    "offscreen_screenshot_low_contrast": true
+    "cooked_windows": false
   }
 }
