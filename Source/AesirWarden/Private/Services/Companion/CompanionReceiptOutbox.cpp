@@ -23,7 +23,7 @@
 
 namespace CompanionRecovery
 {
-namespace
+namespace OutboxDetail
 {
 constexpr int32 SchemaVersion = 1;
 constexpr int32 MaxItems = 256;
@@ -333,6 +333,7 @@ void FReceiptOutbox::Close()
 
 bool FReceiptOutbox::Open(const FString& Directory, const FString& Origin, const CompanionScoped::FBinding& Scope, FString& Error)
 {
+	using namespace OutboxDetail;
 	Close(); Error.Reset();
 	FString NormalizedOrigin;
 	if (Directory.IsEmpty() || !NormalizeOrigin(Origin, NormalizedOrigin) || !ValidScope(Scope))
@@ -392,6 +393,7 @@ bool FReceiptOutbox::Open(const FString& Directory, const FString& Origin, const
 
 bool FReceiptOutbox::Commit(const TArray<FOutboxItem>& Candidate, FString& Error)
 {
+	using namespace OutboxDetail;
 	if (!bOpen) { return Fail(Error, TEXT("OUTBOX_NOT_OPEN")); }
 	if (Candidate.Num() > MaxItems) { return Fail(Error, TEXT("OUTBOX_FULL")); }
 	IPlatformFile& Files = FPlatformFileManager::Get().GetPlatformFile();
@@ -432,6 +434,7 @@ bool FReceiptOutbox::Commit(const TArray<FOutboxItem>& Candidate, FString& Error
 bool FReceiptOutbox::Stage(const CompanionScoped::FBinding& Binding, const CompanionCombat::FReceipt& Receipt,
 	const FString& LiveRequestId, const FString& SaveGeneration, FString& Error)
 {
+	using namespace OutboxDetail;
 	Error.Reset();
 	if (!bOpen || !SameScope(Binding, Partition) || !ValidBinding(Binding) || !ValidReceipt(Receipt) ||
 		!Guid(LiveRequestId) || (!SaveGeneration.IsEmpty() && !Guid(SaveGeneration)))
@@ -456,6 +459,7 @@ bool FReceiptOutbox::Stage(const CompanionScoped::FBinding& Binding, const Compa
 
 bool FReceiptOutbox::Acknowledge(const CompanionScoped::FBinding& Binding, const CompanionCombat::FReceipt& Receipt, FString& Error)
 {
+	using namespace OutboxDetail;
 	Error.Reset();
 	if (!bOpen || !SameScope(Binding, Partition) || !ValidBinding(Binding) || !ValidReceipt(Receipt))
 	{
@@ -479,6 +483,7 @@ bool FReceiptOutbox::Acknowledge(const CompanionScoped::FBinding& Binding, const
 
 bool FReceiptOutbox::PrepareArchive(int32 Index, int64 StateVersion, FString& Error)
 {
+	using namespace OutboxDetail;
 	Error.Reset();
 	if (!bOpen || !Items.IsValidIndex(Index)) { return Fail(Error, TEXT("OUTBOX_INVALID_INDEX")); }
 	if (Items[Index].SaveGeneration.IsEmpty()) { return Fail(Error, TEXT("OUTBOX_GENERATION_UNKNOWN")); }
@@ -493,6 +498,7 @@ bool FReceiptOutbox::PrepareArchive(int32 Index, int64 StateVersion, FString& Er
 
 bool FReceiptOutbox::ResetArchive(int32 Index, FString& Error)
 {
+	using namespace OutboxDetail;
 	Error.Reset();
 	if (!bOpen || !Items.IsValidIndex(Index)) { return Fail(Error, TEXT("OUTBOX_INVALID_INDEX")); }
 	if (Items[Index].ArchiveRequestId.IsEmpty()) { return true; }
