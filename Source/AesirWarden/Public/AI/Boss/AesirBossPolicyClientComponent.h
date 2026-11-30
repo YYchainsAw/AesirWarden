@@ -35,6 +35,8 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	friend struct FBossPolicyClientTestAccess;
+
 	UAesirBossProcessSubsystem* GetProcessHost() const;
 	void RequestDecision();
 	void HandleDecisionResponse(

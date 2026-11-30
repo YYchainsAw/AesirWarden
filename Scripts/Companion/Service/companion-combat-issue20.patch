@@ -1,0 +1,305 @@
+--- a/app/api/v1/agent.py
++++ b/app/api/v1/agent.py
+@@ -370,6 +370,7 @@
+ # ---------------------------------------------------------------------------
+ # 战斗意图 → 战术决策动作 → 指令 action_type（combat.py 白名单）
+ _COMBAT_ACTION_TYPE = {
++    "basic_attack": "basic_attack",
+     "major_heal": "major_heal",
+     "quick_heal": "quick_heal",
+     "shield": "shield",
+--- a/app/schemas/directives/combat.py
++++ b/app/schemas/directives/combat.py
+@@ -1,7 +1,7 @@
+ """战斗域行为类型（SDD T049 / FR-045）。
+ 
+ 只声明 action_type 白名单与关键 payload 键；信封 ``DirectiveEnvelope`` 保持
+-宽松（``action_type: str``），白名单校验在服务层行为目录完成（T051）。
++受限的行为类型联合，服务层也检查快照中的实际能力目录（T051）。
+ 与 v0.1 ``TacticalOrder`` 的语义对应关系见 ue-protocol-contract-v0.1.md。
+ """
+ 
+@@ -13,7 +13,8 @@
+     "quick_heal",   # 快速治疗
+     "shield",       # 护盾
+     "burst",        # 爆发输出
++    "basic_attack", # 基础攻击
+     "retreat",      # 撤退自保
+ ]
+ 
+-# payload 键：skill_id（能力 ID）、target_id（目标，须为快照中出现过的 ID）
++# payload 键：ability_id（能力 ID）、target_id（目标，须为快照中出现过的 ID）
+--- a/app/schemas/directives/common.py
++++ b/app/schemas/directives/common.py
+@@ -38,7 +38,7 @@
+ 
+ KNOWN_ACTION_TYPES: frozenset[str] = frozenset(
+     {
+-        "major_heal", "quick_heal", "shield", "burst", "retreat",
++        "major_heal", "quick_heal", "shield", "burst", "basic_attack", "retreat",
+         "follow", "move_to", "wait", "retreat_move",
+         "inspect", "interact", "pickup", "observe", "alert_player",
+         "express", "self_talk",
+--- a/app/schemas/tactical_intent.py
++++ b/app/schemas/tactical_intent.py
+@@ -10,9 +10,10 @@
+ from pydantic import BaseModel, Field
+ 
+ IntentId = Literal[
+-    # --- 战斗域（v0.2 既有 7 意图，保持不变）---
++    # --- 战斗域（保留 v0.2 意图，新增明确基础攻击）---
+     "support_heal_player",      # 治疗玩家
+     "support_protect_player",   # 给玩家护盾/保命
++    "basic_attack_hostile",     # 对当前敌人使用基础攻击
+     "burst_boss",               # 对 Boss 使用爆发输出
+     "prepare_burst_on_stun",    # Boss 眩晕时爆发
+     "focus_fire_boss",          # 集火 Boss
+@@ -29,7 +30,7 @@
+ # resolve_intent 战术决策层，非战斗意图映射到 agency 行为目录。
+ COMBAT_INTENT_IDS: frozenset[str] = frozenset(
+     {
+-        "support_heal_player", "support_protect_player", "burst_boss",
++        "support_heal_player", "support_protect_player", "basic_attack_hostile", "burst_boss",
+         "prepare_burst_on_stun", "focus_fire_boss", "retreat_and_survive",
+     }
+ )
+--- a/app/services/tactical/intent_parser.py
++++ b/app/services/tactical/intent_parser.py
+@@ -93,6 +93,10 @@
+         return _intent("burst_boss", "encounter.primary_hostile",
+                        conservation="aggressive")
+ 
++    # 明确基础攻击；不把未指明能力的集火重新解释成普攻。
++    if _has_any(t, "普攻", "普通攻击", "基础攻击", "basicattack", "basic_attack"):
++        return _intent("basic_attack_hostile", "encounter.primary_hostile")
++
+     # 6. 集火。
+     if _has_any(t, "集火", "全力输出", "集中", "focus"):
+         return _intent("focus_fire_boss", "encounter.primary_hostile")
+--- a/app/services/tactical/llm_intent.py
++++ b/app/services/tactical/llm_intent.py
+@@ -36,7 +36,8 @@
+ 请把中文自然语言指令解析为受限 JSON，只输出 JSON，不要任何解释、代码块或说明。
+ 
+ intent_id 只能取以下白名单值（禁止发明），按域分两组：
+-战斗域（7 个，v0.2 既有）：
++战斗域（8 个，包含明确基础攻击）：
++- basic_attack_hostile      普攻/普通攻击当前敌人（target_id="encounter.primary_hostile"）
+ - support_heal_player     治疗/回血玩家（target_id="party.player"）
+ - support_protect_player   给玩家护盾/保命（target_id="party.player"）
+ - burst_boss               立即对 Boss 爆发输出（target_id="encounter.primary_hostile"）
+--- a/app/services/tactical/resolver.py
++++ b/app/services/tactical/resolver.py
+@@ -27,6 +27,7 @@
+ 
+ # 能力目录（FR-035）：ID 只在 tactical_policy.yaml 写一次，这里派生常量，
+ # 不再在代码里另写一份字面量。UE 上传什么就用什么，Python 只做映射。
++ABIL_BASIC_ATTACK = _policy.abilities["basic_attack"].id
+ ABIL_MAJOR_HEAL = _policy.abilities["major_heal"].id
+ ABIL_QUICK_HEAL = _policy.abilities["quick_heal"].id
+ ABIL_SHIELD = _policy.abilities["shield"].id
+@@ -93,6 +94,7 @@
+         "burst_boss": _burst,
+         "prepare_burst_on_stun": _burst,
+         "focus_fire_boss": _burst,
++        "basic_attack_hostile": _basic_attack,
+         "retreat_and_survive": _retreat,
+         "follow_player": _follow,
+     }
+@@ -198,6 +200,28 @@
+ # ---------------------------------------------------------------------------
+ # 爆发
+ # ---------------------------------------------------------------------------
++def _basic_attack(intent: TacticalIntent, ctx: CombatContext, _mp_low: bool) -> TacticalDecision:
++    if not is_ability_ready(ctx, ABIL_BASIC_ATTACK):
++        return _not_actionable(
++            intent.intent_id, ["BASIC_ATTACK_NOT_READY"], "基础攻击当前不可用。"
++        )
++    return TacticalDecision(
++        decision_id=str(uuid4()),
++        status="actionable",
++        intent_id=intent.intent_id,
++        action=_action(
++            ctx=ctx,
++            type_="cast_ability",
++            ability_id=ABIL_BASIC_ATTACK,
++            target_id=ctx.boss.id,
++            priority=_policy.priorities.follow,  # 低风险基础动作，保留紧急技能优先级。
++            expires=Expires(type="immediate"),
++        ),
++        reason_codes=["BASIC_ATTACK_READY"],
++        explanation="基础攻击就绪，立即攻击当前敌人。",
++    )
++
++
+ def _burst(intent: TacticalIntent, ctx: CombatContext, mp_low: bool) -> TacticalDecision:
+     if not is_ability_ready(ctx, ABIL_EXPLOSION):
+         return _not_actionable(
+@@ -210,21 +234,11 @@
+             "蓝量不足以支撑爆发，建议先恢复资源。",
+         )
+     if intent.intent_id == "prepare_burst_on_stun" and "state.stunned" not in ctx.boss.state_tags:
+-        # 等眩晕：登记到战斗结束，UE 在 Boss 进入眩晕时触发
+-        return TacticalDecision(
+-            decision_id=str(uuid4()),
+-            status="actionable",
+-            intent_id=intent.intent_id,
+-            action=_action(
+-                ctx=ctx,
+-                type_="cast_ability",
+-                ability_id=ABIL_EXPLOSION,
+-                target_id=ctx.boss.id,
+-                priority=_policy.priorities.burst_pending_stun,
+-                expires=Expires(type="encounter_end"),
+-            ),
+-            reason_codes=["EXPLOSION_READY", "BOSS_NOT_STUNNED_YET"],
+-            explanation="爆裂魔法就绪；Boss 进入眩晕后施放。",
++        # 当前执行契约不注册未来条件；只允许当前快照已满足的眩晕。
++        return _not_actionable(
++            intent.intent_id,
++            ["EXPLOSION_READY", "BOSS_NOT_STUNNED_YET", "CONDITION_NOT_SUPPORTED"],
++            "Boss 当前尚未眩晕，请在条件满足后重新下令。",
+         )
+     return TacticalDecision(
+         decision_id=str(uuid4()),
+--- a/docs/protocols/npc-loop-contract-v0.4.md
++++ b/docs/protocols/npc-loop-contract-v0.4.md
+@@ -43,3 +43,18 @@
+ 回执写入未知指令仍沿用既有409 `DIRECTIVE_UNKNOWN`，只读查询未知ID用404。原身份、绑定、epoch、预算与载荷冲突等错误继续遵循v0.4主契约。新请求/响应显式0.4、UUID和extra=forbid；旧协议及scoped SSE/语音支持状态不变。
+ 
+ 已有跟随/等待和战术能力只修复已声明目录的映射与原能力关联；未实现的条件执行不能下发伪动作。完整started/hit/completed、UE条件监听及执行去重需后续跨端协议和真实验收。
++
++
++### Issue #20: explicit basic combat capability
++
++`basic_attack` is a registered combat `action_type`, with payload
++`{"ability_id":"ability.alice.basic_attack","target_id":"encounter.primary_hostile"}`.
++`ability.alice.explosion` continues to use `burst`. `cast_ability` remains a legacy
++resolver action, never a valid directive-envelope action type. Explicit basic
++attack text resolves to `basic_attack_hostile`; existing focus-fire intent is unchanged.
++The UE snapshot must advertise the actual ability as ready; cooldown, unavailable,
++or blocked abilities produce `none`, and UE rechecks immediately before activation.
++No future conditional action is registered. A stun-conditioned burst may execute
++only if `state.stunned` is already present in the current snapshot; otherwise it
++returns `none`/clarification. Receipt results remain exactly accepted, executed,
++rejected, expired, cancelled; execution is reported by UE, not inferred by the service.
+--- /dev/null
++++ b/tests/scoped/test_combat_basic_execution.py
+@@ -0,0 +1,100 @@
++"""Issue #20 public combat command/receipt loop; no UE or paid model."""
++from uuid import uuid4
++
++import pytest
++
++from app.schemas.combat_context import make_combat_context
++from test_scoped_api import h
++
++
++def combat_payload(h, *, text, states=None, stunned=False):
++    context = h.bind()
++    encounter = str(uuid4())
++    control = h.client.post("/v1/scoped/encounters/control", json=dict(
++        protocol_version="0.4", request_id=str(uuid4()),
++        save_id=context["scope"]["save_id"], service_instance_id=context["service_instance_id"],
++        run_id=context["run_id"], run_binding_id=context["run_binding_id"],
++        op="begin", expected_encounter_revision=0, expected_encounter_id=None,
++        encounter_id=encounter,
++    ))
++    assert control.status_code == 200, control.text
++    combat = make_combat_context(
++        player_hp=85, companion_mp=90, encounter_id=encounter,
++        ability_states=states or {
++            "ability.alice.basic_attack": "ready", "ability.alice.explosion": "ready"
++        },
++        boss_state_tags=["state.stunned"] if stunned else [],
++        stunned_remaining=4 if stunned else None,
++    ).model_dump(mode="json")
++    payload = h.agent(context, text=text, encounter_id=encounter)
++    payload["world_context"].update(
++        scene="combat", combat=combat, snapshot_id=combat["snapshot_id"],
++        captured_at=combat["captured_at"],
++    )
++    return context, payload
++
++
++@pytest.mark.parametrize("text", ["艾莉，普攻", "EIRIN basic attack", "艾莉，普通攻击"])
++def test_basic_attack_uses_formal_action_and_stable_directive(h, text):
++    context, payload = combat_payload(h, text=text)
++    response = h.client.post("/v1/scoped/agent/step", json=payload)
++    assert response.status_code == 200, response.text
++    body = response.json()
++    assert body["action"] == "directive", body
++    directive = body["directive"]
++    assert directive["action_type"] == "basic_attack"
++    assert directive["domain"] == "combat"
++    assert directive["agent_id"] == "companion.alice"
++    assert directive["payload"] == {
++        "ability_id": "ability.alice.basic_attack", "target_id": "encounter.primary_hostile"
++    }
++    assert h.client.post("/v1/scoped/agent/step", json=payload).json() == body
++
++    def receipt(result, sequence):
++        item = dict(protocol_version="0.4", order_id=directive["directive_id"],
++                    request_id=payload["request_id"], agent_id="companion.alice",
++                    ability_id="ability.alice.basic_attack", encounter_id=payload["encounter_id"],
++                    result=result, sequence=sequence)
++        return h.client.post("/v1/scoped/tactical/executions", json=h.payload(
++            context, encounter_id=payload["encounter_id"], receipt=item))
++
++    accepted = receipt("accepted", 0)
++    assert accepted.status_code == 202, accepted.text
++    assert accepted.json()["stored"] == 1
++    completed = receipt("executed", 1)
++    assert completed.status_code == 202, completed.text
++    assert completed.json()["stored"] == 1
++    assert receipt("executed", 1).json()["stored"] == 0
++    assert receipt("accepted", 2).json()["stored"] == 0
++    params = h.payload(context, encounter_id=payload["encounter_id"])
++    params.pop("protocol_version")
++    params.pop("request_id")
++    state = h.client.get(f"/v1/scoped/directives/{directive['directive_id']}", params=params)
++    assert state.status_code == 200, state.text
++    assert (state.json()["state"], state.json()["terminal"], state.json()["sequence"]) == ("executed", True, 1)
++
++
++@pytest.mark.parametrize("state", ["cooldown", "unavailable", "blocked"])
++def test_unavailable_basic_attack_never_fabricates_an_action(h, state):
++    _, payload = combat_payload(h, text="艾莉，普攻", states={"ability.alice.basic_attack": state})
++    response = h.client.post("/v1/scoped/agent/step", json=payload)
++    assert response.status_code == 200, response.text
++    assert response.json()["action"] == "none"
++    assert response.json()["directive"] is None
++    assert "BASIC_ATTACK_NOT_READY" in response.json()["observability"]["reason_codes"]
++
++
++@pytest.mark.parametrize("stunned", [False, True])
++def test_stun_condition_only_executes_when_currently_satisfied(h, stunned):
++    _, payload = combat_payload(h, text="艾莉，等眩晕再爆发", stunned=stunned)
++    response = h.client.post("/v1/scoped/agent/step", json=payload)
++    assert response.status_code == 200, response.text
++    body = response.json()
++    assert body["action"] == ("directive" if stunned else "none"), body
++    if stunned:
++        assert body["directive"]["action_type"] == "burst"
++        assert body["directive"]["payload"]["ability_id"] == "ability.alice.explosion"
++        assert body["directive"]["expires"]["type"] != "encounter_end"
++    else:
++        assert body["directive"] is None
++        assert "CONDITION_NOT_SUPPORTED" in body["observability"]["reason_codes"]
+--- a/tests/services/test_tactical_resolver.py
++++ b/tests/services/test_tactical_resolver.py
+@@ -105,11 +105,11 @@
+ 
+ 
+ def test_prepare_burst_waits_for_stun() -> None:
+-    """等眩晕爆发：Boss 未眩晕 → 登记到 encounter_end（UE 等触发）。"""
++    """等眩晕爆发：Boss 未眩晕 → 不登记未来条件。"""
+     ctx = make_combat_context(player_hp=80, boss_state_tags=[])
+     d = _resolve(_intent("prepare_burst_on_stun"), ctx)["decision"]
+-    assert d["status"] == "actionable"
+-    assert d["action"]["expires"]["type"] == "encounter_end"
++    assert d["status"] == "not_actionable"
++    assert d["action"] is None
+     assert "BOSS_NOT_STUNNED_YET" in d["reason_codes"]
+ 
+ 

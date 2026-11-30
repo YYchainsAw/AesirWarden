@@ -1,0 +1,59 @@
+{
+  "source_server": "baota-server",
+  "source_root": "/www/wwwroot/aesir-ai-service",
+  "source_head": "e10b2b33f1b7a1b69f47c28de9eeb315b72ccb39",
+  "deployed": true,
+  "deployment_backup": "/etc/aesir-ai/dev/backups/issue20-20261028T020851Z/",
+  "files": [
+    {
+      "path": "app/api/v1/agent.py",
+      "before_sha256": "d3d41643ceafc8dfb04f61a6e068aee532fd158ed781a50145ad8fb15fd499bb",
+      "after_sha256": "02b74ad39bf6a4c55732cf9f00270da80a214c876114748c747de9026bace2eb"
+    },
+    {
+      "path": "app/schemas/directives/combat.py",
+      "before_sha256": "19240ca98486d9cadfe462b3863114aabe4145f24f983e49d71a9ad926d5a188",
+      "after_sha256": "7fe6da124742f34dede945172d73a6ead7adcc61ce88e54f2adf6b3ae0701574"
+    },
+    {
+      "path": "app/schemas/directives/common.py",
+      "before_sha256": "e95566cbf0105a286eb694c729d6e167d392293a599d083d4d5c203c1495f1f4",
+      "after_sha256": "14aec1806f5ba84dcb6d942825558677f3dd25cc03d10ce5cdd95040035fc9ba"
+    },
+    {
+      "path": "app/schemas/tactical_intent.py",
+      "before_sha256": "5404bb90f196df7922629c6619e6e47b68179ae8d9cb602b43e50d196047bba8",
+      "after_sha256": "b06340ff6478199e7e9cae89bc6d33aa47e6d4181555b872d68c341e0dd6d737"
+    },
+    {
+      "path": "app/services/tactical/intent_parser.py",
+      "before_sha256": "85fbdff0d2c09105011009a75f300264e469ca82757a9aa76fc30cd38955e190",
+      "after_sha256": "ea51d539e97260ee26470f86817b4fe9f73fc4a80bf355f32a8e028696b296ac"
+    },
+    {
+      "path": "app/services/tactical/llm_intent.py",
+      "before_sha256": "ca8d7b3329abd8f55c8d56f8734581c8982c66720816c242bc33c67703827aff",
+      "after_sha256": "013bdd7e88dc87d48a960d9e25007fb6f93b0701bc84954286e3b41a97ca52fb"
+    },
+    {
+      "path": "app/services/tactical/resolver.py",
+      "before_sha256": "479d0a8fd01571a8f99294d5f79103964f41409493d5f00c01ecf0539399098c",
+      "after_sha256": "e6a7ce4d65819ff7095b7f2c4e75713330b5dc91c498692364868910de2d50f2"
+    },
+    {
+      "path": "docs/protocols/npc-loop-contract-v0.4.md",
+      "before_sha256": "c0385e3a297c1e39b80f5aa06b4820811aa56a20917a37214c577157c24e68ad",
+      "after_sha256": "f261b6a992bcf76c8282522199c9f913e10a5b247a6ea733f17b08f6a09f7d77"
+    },
+    {
+      "path": "tests/scoped/test_combat_basic_execution.py",
+      "before_sha256": null,
+      "after_sha256": "ff5ef70cf29c53b86f2d9c2df3a58e85509c9389aefee9064225d9f1de2fed82"
+    },
+    {
+      "path": "tests/services/test_tactical_resolver.py",
+      "before_sha256": "33e8c6152fddb77a918334b670c2b4b1b33b26f7b0fe20aeaa606157ea4bee99",
+      "after_sha256": "5de495bda828a2b979d3d33b8c3fd1b852322c56b761912d57dea4ee5808313e"
+    }
+  ]
+}

@@ -209,24 +209,71 @@ void UAesirBossPolicyClientComponent::HandleDecisionResponse(
 	FString ResponseRequestId;
 	FString ProtocolVersion;
 	FString ModelId;
+	FString Reason;
 	double ResponseSequence = -1.0;
 	double SchemaVersion = -1.0;
+	double InferenceMilliseconds = -1.0;
 	bool bActionable = false;
-	if (!Root->TryGetStringField(TEXT("protocol_version"), ProtocolVersion) ||
+	// TryGet* permits JSON type coercion. A malformed response must count as a
+	// failure rather than resetting an existing failure streak.
+	if (!Root->HasTypedField<EJson::String>(TEXT("protocol_version")) ||
+		!Root->HasTypedField<EJson::String>(TEXT("request_id")) ||
+		!Root->HasTypedField<EJson::String>(TEXT("model_id")) ||
+		!Root->HasTypedField<EJson::String>(TEXT("reason")) ||
+		!Root->HasTypedField<EJson::Number>(TEXT("sequence")) ||
+		!Root->HasTypedField<EJson::Number>(TEXT("schema_version")) ||
+		!Root->HasTypedField<EJson::Number>(TEXT("inference_milliseconds")) ||
+		!Root->HasTypedField<EJson::Boolean>(TEXT("actionable")) ||
+		!Root->TryGetStringField(TEXT("protocol_version"), ProtocolVersion) ||
 		!Root->TryGetStringField(TEXT("request_id"), ResponseRequestId) ||
 		!Root->TryGetStringField(TEXT("model_id"), ModelId) ||
+		!Root->TryGetStringField(TEXT("reason"), Reason) ||
 		!Root->TryGetNumberField(TEXT("sequence"), ResponseSequence) ||
 		!Root->TryGetNumberField(TEXT("schema_version"), SchemaVersion) ||
+		!Root->TryGetNumberField(TEXT("inference_milliseconds"), InferenceMilliseconds) ||
 		!Root->TryGetBoolField(TEXT("actionable"), bActionable) ||
 		ProtocolVersion != TEXT("1.0") ||
 		ResponseRequestId != ExpectedRequestId ||
-		static_cast<int64>(ResponseSequence) != ExpectedSequence ||
+		!FMath::IsFinite(ResponseSequence) ||
+		ResponseSequence != static_cast<double>(ExpectedSequence) ||
 		PendingObservation.Sequence != ExpectedSequence ||
-		ModelId.IsEmpty() ||
-		static_cast<int32>(SchemaVersion) !=
-			FAesirBossObservation::CurrentSchemaVersion)
+		ModelId.TrimStartAndEnd().IsEmpty() ||
+		Reason.TrimStartAndEnd().IsEmpty() ||
+		!FMath::IsFinite(SchemaVersion) ||
+		SchemaVersion != FAesirBossObservation::CurrentSchemaVersion ||
+		!FMath::IsFinite(InferenceMilliseconds) || InferenceMilliseconds < 0.0)
 	{
 		RegisterFailure(TEXT("protocol_mismatch"));
+		return;
+	}
+
+	int32 ActionId = INDEX_NONE;
+	if (bActionable)
+	{
+		double ActionValue = -1.0;
+		if (!Root->HasTypedField<EJson::Number>(TEXT("action_id")) ||
+			!Root->TryGetNumberField(TEXT("action_id"), ActionValue))
+		{
+			RegisterFailure(TEXT("missing_action"));
+			return;
+		}
+
+		// Validate before converting: fractional and out-of-range numbers must
+		// never be truncated (or overflow) into an executable action.
+		if (!FMath::IsFinite(ActionValue) ||
+			ActionValue < static_cast<int32>(EAesirBossAction::LightAttack) ||
+			ActionValue > static_cast<int32>(EAesirBossAction::UnblockableAreaSkill) ||
+			FMath::FloorToDouble(ActionValue) != ActionValue)
+		{
+			RegisterFailure(TEXT("invalid_action"));
+			return;
+		}
+		ActionId = static_cast<int32>(ActionValue);
+	}
+	else if (Root->HasField(TEXT("action_id")) &&
+		!Root->HasTypedField<EJson::Null>(TEXT("action_id")))
+	{
+		RegisterFailure(TEXT("invalid_action"));
 		return;
 	}
 
@@ -235,7 +282,10 @@ void UAesirBossPolicyClientComponent::HandleDecisionResponse(
 		if (!Host->IsReady())
 		{
 			Stop();
-			Controller->ActivateBehaviorTreeFallback(TEXT("local_process_") + Host->GetFailureReason());
+			if (IsValid(Controller))
+			{
+				Controller->ActivateBehaviorTreeFallback(TEXT("local_process_") + Host->GetFailureReason());
+			}
 			return;
 		}
 		FString ReleaseId, ModelSha256;
@@ -248,32 +298,18 @@ void UAesirBossPolicyClientComponent::HandleDecisionResponse(
 		}
 	}
 
+	// Only a complete valid response, including a legitimate no-action
+	// response, can recover the failure streak or change model provenance.
+	ResetFailures();
+	if (!IsValid(Controller))
+		return;
 	if (UAesirBossTelemetryComponent* Telemetry =
 		Controller->GetBossTelemetryComponent())
 	{
 		Telemetry->SetPolicyIdentifier(ModelId);
 	}
-
-	ResetFailures();
 	if (!bActionable)
 		return;
-
-	double ActionValue = -1.0;
-	if (!Root->TryGetNumberField(TEXT("action_id"), ActionValue))
-	{
-		RegisterFailure(TEXT("missing_action"));
-		return;
-	}
-
-	const int32 ActionId = static_cast<int32>(ActionValue);
-	if (!FMath::IsNearlyEqual(ActionValue, static_cast<double>(ActionId)) ||
-		ActionId < static_cast<int32>(EAesirBossAction::LightAttack) ||
-		ActionId > static_cast<int32>(
-			EAesirBossAction::UnblockableAreaSkill))
-	{
-		RegisterFailure(TEXT("invalid_action"));
-		return;
-	}
 
 	AActor* Target = ResolveTarget();
 	if (!IsValid(Target))

@@ -62,6 +62,7 @@ void AAesirCombatPrototypePlayerController::BeginPlay()
 		if (UCompanionChatSubsystem* Chat = Instance->GetSubsystem<UCompanionChatSubsystem>())
 		{
 			Chat->OnConversationReset.AddUniqueDynamic(this, &AAesirCombatPrototypePlayerController::HandleConversationReset);
+			Chat->OnCombatHandoffStarted.AddUniqueDynamic(this, &AAesirCombatPrototypePlayerController::HandleConversationReset);
 		}
 	}
 
@@ -266,7 +267,8 @@ bool AAesirCombatPrototypePlayerController::CanOpenCompanionChat() const
 	}
 	if (const AAesirLevelFlowDirector* Flow = ChatFlowDirector.Get())
 	{
-		if (Flow->GetFlowState() != EAesirLevelFlowState::Exploration)
+		if (Flow->GetFlowState() != EAesirLevelFlowState::Exploration &&
+			Flow->GetFlowState() != EAesirLevelFlowState::BossCombat)
 			return false;
 	}
 	const UAesirHealthComponent* Health = GetPawn()->FindComponentByClass<UAesirHealthComponent>();
@@ -276,7 +278,7 @@ bool AAesirCombatPrototypePlayerController::CanOpenCompanionChat() const
 void AAesirCombatPrototypePlayerController::HandleFlowStateChanged(
 	EAesirLevelFlowState, EAesirLevelFlowState NewState)
 {
-	if (NewState != EAesirLevelFlowState::Exploration)
+	if (NewState != EAesirLevelFlowState::Exploration && NewState != EAesirLevelFlowState::BossCombat)
 	{
 		// The next phase owns routing and cursor state; closing chat must not overwrite them.
 		SetCompanionChatOpen(false, false);
@@ -358,6 +360,7 @@ void AAesirCombatPrototypePlayerController::EndPlay(const EEndPlayReason::Type E
 		if (UCompanionChatSubsystem* Chat = Instance->GetSubsystem<UCompanionChatSubsystem>())
 		{
 			Chat->OnConversationReset.RemoveDynamic(this, &AAesirCombatPrototypePlayerController::HandleConversationReset);
+			Chat->OnCombatHandoffStarted.RemoveDynamic(this, &AAesirCombatPrototypePlayerController::HandleConversationReset);
 		}
 	}
 	if (AAesirLevelFlowDirector* Flow = ChatFlowDirector.Get())

@@ -9,6 +9,7 @@
 struct FCompanionAgentDirective;
 class AAesirLevelFlowDirector;
 class UAesirHealthComponent;
+class UAesirCompanionCombatComponent;
 
 UCLASS()
 class AESIRWARDEN_API AAesirCompanionAIController : public AAIController
@@ -38,6 +39,7 @@ protected:
 
 private:
 	friend class FCompanionExplorationExecutionTest;
+	friend class FCompanionCombatBehaviorTreeTest;
 
 	UFUNCTION()
 	void HandleAgentDirective(const FCompanionAgentDirective& Directive);
@@ -57,6 +59,8 @@ private:
 	void ReleaseBindings();
 	void PauseDefaultBehavior();
 	void StartDefaultBehavior();
+	void ConfigureCombatBehaviorTree();
+	void UpdateCombatBlackboard();
 
 	bool bWaitingForPlayerCommand = false;
 	bool bWaitingForLevelStart = false;
@@ -67,5 +71,6 @@ private:
 	TWeakObjectPtr<APawn> CommandPlayer;
 	TWeakObjectPtr<AAesirLevelFlowDirector> LevelFlowDirector;
 	TWeakObjectPtr<UAesirHealthComponent> CompanionHealth;
+	TWeakObjectPtr<UAesirCompanionCombatComponent> ScopedCombatComponent;
 	FTimerHandle ExplorationCommandTimer;
 };

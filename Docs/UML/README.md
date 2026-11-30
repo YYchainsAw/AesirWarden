@@ -2,9 +2,23 @@
 
 2026-10-21按用户要求同步[部署扩展](../02_Design_Doc/TDD/06_Deployment.md)及[NPC交互演进](../02_Design_Doc/TDD/07_NPCInteractionEvolution.md)：A01/A04/A06/A10已通过MCP修改原文件，新增A11部署及A12a/b语音生命周期，均由draw.io Desktop从源逐页导出。新增身份、持久幂等、同步与语音表达需求目标，代码/协议/运行状态仍按两仓正文及检查记录，不把图形完成视为实现验收。
 
-原课程基线为[COURSE-20261018-R1](../09_Course_Analysis/README.md)，本次增加DEP/EVO-20261021目标视图。当前12份本地`.drawio`源共17页：原10份14页保留主题/页名，新增A11一页及A12两页。PNG嵌入可编辑XML，主题数和页数按表达需要选定，不是老师要求固定数量。
+原课程基线为[COURSE-20261018-R1](../09_Course_Analysis/README.md)，本次增加DEP/EVO-20261021目标视图。分析模型有12份本地`.drawio`源共17页：原10份14页保留主题/页名，新增A11一页及A12两页。PNG嵌入可编辑XML，主题数和页数按表达需要选定，不是老师要求固定数量。
 
 先看A08a主流程及A08b恢复子状态机，再看A05及[重试对象分析](../09_Course_Analysis/01_RetryObjectAnalysis.md)理解职责；课程整合内容见[Word需求文档修订副本](../09_Course_Analysis/Word/AesirWarden需求分析文档.docx)。模型表达需求与分析，不表示同名类已实现。用户已退回上一版版式，当前按直线及斜直线为主重排；本次返修的检查、人工语义审查和最终接受状态见[过程证据](../09_Course_Analysis/03_AIModelingEvidence.md)。
+
+## 设计类图与用例追踪
+
+2026-11-11补充设计层视图：D13～D18按代码中可核验的类、方法及调用绘制，游戏/NPC UE图反映当前工作区，包括未提交变更，服务图注明独立仓的历史快照；D19是重试的拟议设计，并非现有实现。图内关系和范围不是运行验收。逐个用例的需求、分析对象、设计图、源码证据及差距见[设计类图追踪](../09_Course_Analysis/04_DesignClassTraceability.md)。
+
+| 图 | 设计范围 | 可编辑源 | Desktop导出 |
+| --- | --- | --- | --- |
+| D13 | 游戏流程与结果 | [源](src/13_GameDesignClasses.drawio) | [PNG](png/13_GameDesignClasses.drawio.png) |
+| D14 | Boss策略与共享执行 | [源](src/14_BossDesignClasses.drawio) | [PNG](png/14_BossDesignClasses.drawio.png) |
+| D15 | 同伴文本、战斗与回执 | [源](src/15_CompanionDesignClasses.drawio) | [PNG](png/15_CompanionDesignClasses.drawio.png) |
+| D16 | 玩家战斗 | [源](src/16_PlayerCombatDesignClasses.drawio) | [PNG](png/16_PlayerCombatDesignClasses.drawio.png) |
+| D17 | NPC服务历史基线 | [源](src/17_NPCServiceDesignClasses.drawio) | [PNG](png/17_NPCServiceDesignClasses.drawio.png) |
+| D18 | Boss服务训练与推理历史基线 | [源](src/18_BossServiceDesignClasses.drawio) | [PNG](png/18_BossServiceDesignClasses.drawio.png) |
+| D19 | 重试恢复拟议设计，待实现和审查 | [源](src/19_RetryProposedDesignClasses.drawio) | [PNG](png/19_RetryProposedDesignClasses.drawio.png) |
 
 ## 当前分析模型
 

@@ -1,5 +1,7 @@
 #include "UI/AesirCompanionChatWidget.h"
 
+#include "AesirWarden.h"
+
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -15,6 +17,7 @@
 #include "Input/Reply.h"
 #include "InputCoreTypes.h"
 #include "Services/Companion/CompanionChatSubsystem.h"
+#include "Services/Companion/CompanionRecoverySubsystem.h"
 
 void UAesirCompanionChatWidget::NativeOnInitialized()
 {
@@ -54,6 +57,10 @@ void UAesirCompanionChatWidget::BuildFallbackPanel()
 	Close->SetContent(CloseLabel);
 	Close->OnClicked.AddUniqueDynamic(this, &UAesirCompanionChatWidget::RequestClose);
 	Header->AddChildToHorizontalBox(Close);
+	RecoveryStatus = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("RecoveryStatus"));
+	RecoveryStatus->SetAutoWrapText(true);
+	RecoveryStatus->SetVisibility(ESlateVisibility::Collapsed);
+	Content->AddChildToVerticalBox(RecoveryStatus);
 
 	TranscriptScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("TranscriptScroll"));
 	UVerticalBoxSlot* ScrollSlot = Content->AddChildToVerticalBox(TranscriptScroll);
@@ -90,6 +97,13 @@ void UAesirCompanionChatWidget::BuildFallbackPanel()
 	Cancel->SetContent(CancelLabel);
 	Cancel->OnClicked.AddUniqueDynamic(this, &UAesirCompanionChatWidget::CancelMessage);
 	Recovery->AddChildToHorizontalBox(Cancel)->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
+	SynchronizationRetry = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("SynchronizationRetry"));
+	UTextBlock* SynchronizationLabel = WidgetTree->ConstructWidget<UTextBlock>();
+	SynchronizationLabel->SetText(NSLOCTEXT("CompanionChat", "RetrySynchronization", "重试同步"));
+	SynchronizationRetry->SetContent(SynchronizationLabel);
+	SynchronizationRetry->OnClicked.AddUniqueDynamic(this, &UAesirCompanionChatWidget::RetrySynchronization);
+	SynchronizationRetry->SetVisibility(ESlateVisibility::Collapsed);
+	Recovery->AddChildToHorizontalBox(SynchronizationRetry)->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
 }
 
 void UAesirCompanionChatWidget::ActivateChat()
@@ -98,26 +112,54 @@ void UAesirCompanionChatWidget::ActivateChat()
 	if (UGameInstance* Instance = GetGameInstance())
 	{
 		BoundChat = Instance->GetSubsystem<UCompanionChatSubsystem>();
+		BoundRecovery = Instance->GetSubsystem<UCompanionRecoverySubsystem>();
 	}
 	if (UCompanionChatSubsystem* Chat = BoundChat.Get())
 	{
 		Chat->OnReplyReceived.AddUniqueDynamic(this, &UAesirCompanionChatWidget::HandleReply);
 		Chat->OnRequestFailed.AddUniqueDynamic(this, &UAesirCompanionChatWidget::HandleFailure);
 		Chat->OnConversationReset.AddUniqueDynamic(this, &UAesirCompanionChatWidget::ResetConversation);
+		Chat->OnCombatHandoffStarted.AddUniqueDynamic(this, &UAesirCompanionChatWidget::HandleCombatHandoff);
 	}
 	ResetConversation();
+	if (UCompanionRecoverySubsystem* Recovery = BoundRecovery.Get())
+	{
+		Recovery->OnStatusChanged.AddUniqueDynamic(this, &UAesirCompanionChatWidget::UpdateRecoveryStatus);
+	}
+	UpdateRecoveryStatus();
 	FocusChatInput();
 }
 
 void UAesirCompanionChatWidget::DeactivateChat()
 {
+	if (UCompanionRecoverySubsystem* Recovery = BoundRecovery.Get())
+	{
+		Recovery->OnStatusChanged.RemoveDynamic(this, &UAesirCompanionChatWidget::UpdateRecoveryStatus);
+	}
+	BoundRecovery.Reset();
 	if (UCompanionChatSubsystem* Chat = BoundChat.Get())
 	{
 		Chat->OnReplyReceived.RemoveDynamic(this, &UAesirCompanionChatWidget::HandleReply);
 		Chat->OnRequestFailed.RemoveDynamic(this, &UAesirCompanionChatWidget::HandleFailure);
 		Chat->OnConversationReset.RemoveDynamic(this, &UAesirCompanionChatWidget::ResetConversation);
+		Chat->OnCombatHandoffStarted.RemoveDynamic(this, &UAesirCompanionChatWidget::HandleCombatHandoff);
 	}
 	BoundChat.Reset();
+}
+
+void UAesirCompanionChatWidget::UpdateRecoveryStatus()
+{
+	if (!RecoveryStatus) { return; }
+	const UCompanionRecoverySubsystem* Recovery = BoundRecovery.Get();
+	const FString Status = Recovery ? Recovery->GetStatusMessage() : FString();
+	RecoveryStatus->SetText(FText::FromString(Status));
+	RecoveryStatus->SetVisibility(Status.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	if (SynchronizationRetry) { SynchronizationRetry->SetVisibility(Status.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::Visible); }
+}
+
+void UAesirCompanionChatWidget::RetrySynchronization()
+{
+	if (UCompanionRecoverySubsystem* Recovery = BoundRecovery.Get()) { Recovery->RetrySynchronization(); }
 }
 
 void UAesirCompanionChatWidget::FocusChatInput()
@@ -174,33 +216,69 @@ void UAesirCompanionChatWidget::AppendLine(const FString& Speaker, const FString
 
 void UAesirCompanionChatWidget::SendMessage()
 {
-	UCompanionChatSubsystem* Chat = BoundChat.Get();
-	if (!ChatInput || !Chat || !IsVisible())
+	if (!ChatInput)
 	{
+		UE_LOG(LogAesirWarden, Display, TEXT("Companion chat submit rejected: origin=button reason=INPUT_UNAVAILABLE"));
 		return;
 	}
-	const FString Text = ChatInput->GetText().ToString().TrimStartAndEnd();
+	SubmitMessage(ChatInput->GetText().ToString(), TEXT("button"));
+}
+
+void UAesirCompanionChatWidget::SubmitMessage(const FString& SubmittedText, const TCHAR* Source)
+{
+	UCompanionChatSubsystem* Chat = BoundChat.Get();
+	const FString Text = SubmittedText.TrimStartAndEnd();
+	UE_LOG(LogAesirWarden, Display, TEXT("Companion chat submit: origin=%s chars=%d visible=%d combat=%d"),
+		Source, Text.Len(), IsVisible(), Chat && Chat->IsCombatHandoffActive());
+	if (bSubmittingMessage || !ChatInput || !Chat || !IsVisible())
+	{
+		UE_LOG(LogAesirWarden, Display, TEXT("Companion chat submit rejected: origin=%s reason=%s"), Source,
+			bSubmittingMessage ? TEXT("SUBMIT_IN_PROGRESS") : (!ChatInput ? TEXT("INPUT_UNAVAILABLE") : (!Chat ? TEXT("SESSION_UNAVAILABLE") : TEXT("PANEL_HIDDEN"))));
+		return;
+	}
 	if (Text.IsEmpty())
 	{
+		UE_LOG(LogAesirWarden, Display, TEXT("Companion chat submit rejected: origin=%s reason=EMPTY_TEXT"), Source);
 		return;
 	}
 	if (Text.Len() > 500)
 	{
+		UE_LOG(LogAesirWarden, Display, TEXT("Companion chat submit rejected: origin=%s reason=TEXT_TOO_LONG"), Source);
 		HandleFailure(TEXT("消息不能超过 500 个字符。"));
 		return;
 	}
-	AppendLine(TEXT("你"), Text);
-	ChatInput->SetText(FText::GetEmpty());
-	Chat->SendChatMessage(Text);
-	FocusChatInput();
+	TGuardValue<bool> SendingGuard(bSubmittingMessage, true);
+	const FText DraftBeforeDispatch = ChatInput->GetText();
+	const int32 LinesBeforeDispatch = TranscriptLines.Num();
+	const bool bAccepted = Chat->SendChatMessage(Text);
+	UE_LOG(LogAesirWarden, Display, TEXT("Companion chat submit result: origin=%s accepted=%d chars=%d"), Source, bAccepted, Text.Len());
+	if (bAccepted)
+	{
+		AppendLine(TEXT("你"), Text);
+		// Rejecting locally must not erase a message which never entered a queue.
+		// A synchronous callback may also have supplied a different draft.
+		if (DraftBeforeDispatch.EqualTo(ChatInput->GetText())) { ChatInput->SetText(FText::GetEmpty()); }
+	}
+	else if (IsVisible() && BoundChat.Get() == Chat && TranscriptLines.Num() == LinesBeforeDispatch)
+	{
+		AppendLine(TEXT("提示"), TEXT("消息暂未发送，输入已保留，请稍后重试。"));
+	}
+	if (IsVisible() && BoundChat.Get() == Chat) { FocusChatInput(); }
 }
 
-void UAesirCompanionChatWidget::HandleTextCommitted(const FText&, ETextCommit::Type CommitMethod)
+void UAesirCompanionChatWidget::HandleTextCommitted(const FText& Text, ETextCommit::Type CommitMethod)
 {
 	if (CommitMethod == ETextCommit::OnEnter)
 	{
-		SendMessage();
+		SubmitMessage(Text.ToString(), TEXT("enter"));
 	}
+}
+
+void UAesirCompanionChatWidget::HandleCombatHandoff()
+{
+	UE_LOG(LogAesirWarden, Display, TEXT("Companion chat draft preserved: reason=combat_handoff chars=%d"),
+		ChatInput ? ChatInput->GetText().ToString().Len() : 0);
+	AppendLine(TEXT("提示"), TEXT("正在进入战斗，未发送的内容已保留。"));
 }
 
 void UAesirCompanionChatWidget::RetryMessage()

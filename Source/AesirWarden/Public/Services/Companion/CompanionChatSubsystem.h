@@ -116,7 +116,7 @@ public:
 
 	// Commands and ordinary text share the authenticated v0.4 agent entry point.
 	UFUNCTION(BlueprintCallable, Category = "Aesir|Companion Chat")
-	void SendChatMessage(const FString& Text);
+	bool SendChatMessage(const FString& Text);
 
 	UFUNCTION(BlueprintPure, Category = "Aesir|Companion Chat")
 	FString GetSelectedCompanionId() const { return SelectedCompanionId; }
@@ -138,6 +138,14 @@ public:
 
 	bool IsDirectiveCurrent(const FCompanionAgentDirective& Directive) const;
 
+	/** Transfer the existing save-scoped run to combat without ending/rebinding it. */
+	bool BeginCombatHandoff(CompanionScoped::FBinding& OutBinding, FString& OutBaseUrl,
+		AAesirCompanionCharacter*& OutCompanion);
+	void ApplyCombatBinding(const CompanionScoped::FBinding& UpdatedBinding);
+	void EndCombatHandoff();
+	bool IsCombatHandoffActive() const { return bCombatHandoff; }
+	void PrepareCombatSession();
+
 	UPROPERTY(BlueprintAssignable, Category = "Aesir|Companion Chat")
 	FOnCompanionChatReply OnReplyReceived;
 
@@ -150,10 +158,20 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Aesir|Companion Chat")
 	FOnCompanionConversationReset OnConversationReset;
 
+	/** Same save/run entering combat; presentation and unsent text remain valid. */
+	UPROPERTY(BlueprintAssignable, Category = "Aesir|Companion Chat")
+	FOnCompanionConversationReset OnCombatHandoffStarted;
+
 private:
+	UFUNCTION()
+	void HandleCombatReply(const FCompanionChatReply& Reply);
+	UFUNCTION()
+	void HandleCombatError(const FString& Error);
+
 	friend class FCompanionExplorationExecutionTest;
 
 	friend class FCompanionChatLifecycleTest;
+	friend class FCompanionChatInputTest;
 	struct FPendingStep
 	{
 		FString RequestId;
@@ -219,4 +237,5 @@ private:
 	bool bRequireBearer = false;
 	bool bInvalidating = false;
 	bool bHeartbeatFailureLogged = false;
+	bool bCombatHandoff = false;
 };

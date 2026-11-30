@@ -18,7 +18,8 @@
 
 ## 读表规则
 
-- `UC/步骤`指[Word修订稿](Word/AesirWarden需求分析文档.docx)第6章分步表，不再按外部原件或旧提取的步骤数读取。G-UC-05统一为3步；R-UC-02细化为部署1、请求2、完整响应校验3、共享执行4、持续/BT段5、终局失效6。G-UC-06同时对应[本轮详规](01_RetryObjectAnalysis.md#g-uc-06)，其成功出口在恢复可操作状态结束，后续探索和入场分别回到G-UC-02/03。
+- `UC/步骤`指[Word修订稿](Word/AesirWarden需求分析文档.docx)第6章分步表。G-UC-01为4步，依次对应点击开始、校验并切换开场状态、播放开场、交还探索控制。G-UC-05为5步，依次对应归并死亡通知、裁定胜负、固定结果并结束遭遇、显示结算页、接收后续选择。R-UC-02细化为部署1、请求2、完整响应校验3、共享执行4、持续/BT段5、终局失效6。G-UC-06同时对应[本轮详规](01_RetryObjectAnalysis.md#g-uc-06)，其成功出口在恢复可操作状态结束，后续探索和入场分别回到G-UC-02/03。
+- 两个 UE 用例的局部设计见[Word修订稿](Word/AesirWarden需求分析文档.docx)第7章补充及[设计类追踪](04_DesignClassTraceability.md)。相关交付物为 `用例模型.png`、`概念类图.png`、`包图.png`、`设计类图.png`，以及以 `G-UC-01_开始游戏` 和 `G-UC-05_查看结算` 命名的顺序图与通信图。
 - A01～A10为[模型索引](../UML/README.md)中的模型ID；表中元素是分析职责，不要求新建同名UE/Python实现类。
 - `+`是正例，`−`是边界/失败反例；它们是验收意图，不是执行日志。TCID的步骤、判据与实际结果统一在检查清单维护。
 - `待测`表示本轮未执行对应UE、服务、打包或实验；涉及DEC的行还需先闭合规则。图片、源码、编译或历史可玩基础不自动填成通过。
@@ -30,11 +31,11 @@
 
 | FR及来源要点 | UC/关键步骤 | 模型元素与约束 | 正反例及TCID | 结果/待决 |
 | --- | --- | --- | --- | --- |
-| GAME-FR01 开始游戏：菜单到开场/探索；SRC-01 §5.2.1、SRC-05流程 | G-UC-01/1～2；开始动作是触发，菜单是前置 | A01/A02；A05 `GameSession/Playthrough`；A08阶段交接；BR-GAME-01 | +结束/跳过开场恢复相同控制；−连点开始、菜单输入穿透：FLOW-01 | 待测 |
+| GAME-FR01 开始游戏：菜单到开场/探索；SRC-01 §5.2.1、SRC-05流程 | G-UC-01/1～4，点击到探索控制交接 | A01/A02，A05 `GameSession/Playthrough`，A08阶段交接，BR-GAME-01 | +结束或跳过开场后均恢复探索控制。−重复开始和菜单输入穿透（FLOW-01） | 2026-11-05菜单16项自动化测试与 Main 菜单至探索冒烟测试通过。包含 Boss 入场和战斗的完整 FLOW-01 待验。见[基线验证记录](../05_Development_Guide/15_ProjectBaselineRecovery.md#2026-11-05实际结果) |
 | GAME-FR02 探索与入场：只触发一次，入场期间不提前决策/伤害；SRC-01、SRC-05 | G-UC-02/1～2、G-UC-03/1～3及步骤绑定异常 | A05 `BossEncounter`尚未开战；A08探索→入场→战斗；BR-GAME-01/02 | +自然结束与跳过均开战；−重复进触发区、过场中攻击：FLOW-01、BT-01 | 待测；资源异常出口已写入详规，仍需运行验证 |
 | GAME-FR03 战斗操作与合法性；SRC-01、SRC-05战斗 | G-UC-04/1、3 | A05 `Player.health/combatState`与`BossPolicy`；动作/冷却合法性由BR-GAME-06、BR-RL-01及A09执行职责说明，A05未逐项展开技能类 | +各动作在合法条件执行；−忙碌/冷却/失效目标拒绝且无残留：COMBAT-01、C-02/03、RL-ACTION-01 | 待测；窗口/公式配置DEC-04 |
 | GAME-FR04 格挡、防御压力、重攻击及不可防御攻击；SRC-01 §5.7、SRC-05 | G-UC-04/2及拒绝分支 | A05角色守防状态与能力；BR-GAME-05 | +普通攻击累压、重击可完美防御；−用两类防御应对不可防御攻击均无效：C-04/05/06 | 待测；精确窗口/系数DEC-04 |
-| GAME-FR05 指定Boss/玩家死亡及唯一终局；SRC-01、SRC-05 | G-UC-04/3→G-UC-05/1～3 | A05 `Playthrough/CombatResult/BossEncounter`；A08终局；BR-GAME-02/04 | +Boss死亡胜利/玩家死亡失败；−普通敌人死亡不通关、重复终局无效、同帧双方死亡按失败、终局后伤害无效：MATCH-01、MATCH-01a/b | 需求DEC-01已确认；运行待测，KI-02 |
+| GAME-FR05 指定Boss/玩家死亡及唯一终局；SRC-01、SRC-05 | G-UC-04/3→G-UC-05/1～5，后续选择转 G-UC-06/07/08 | A02，A05 `Playthrough/CombatResult/BossEncounter`，A08终局，BR-GAME-02/04 | +指定 Boss 死亡判胜或玩家死亡判负。−普通敌人死亡、重复终局、双方同帧死亡、终局后追加伤害（MATCH-01、MATCH-01a/b） | 2026-11-16六项隔离规则测试、Main 的 GAS 调血胜败与终局后追加 GAS 伤害检查通过。收尾演出至结果页的时序、真实 PPO 迟到回包、完整手打、按钮跳转及 Windows 包待验。见[结算验证记录](../05_Development_Guide/17_MatchResultSetup.md#恢复与复测) |
 | GAME-FR06 重试至初始可玩位置，清理旧状态；SRC-01、SRC-05 | G-UC-06恢复步骤及失败分支，见深入详规 | A05 `Playthrough—BossEncounter`；[REL-GAME-01](01_RetryObjectAnalysis.md#relationship-rel-game-01)、R-PT-01/02、R-BE-01/02、INV-PT-01/INV-BE-01及BCE；A08；BR-GAME-03/04 | +连续两轮重试、恢复时无新遭遇；−重复点击/迟到响应无效；恢复失败禁战斗且可再试/回菜单，菜单失败可再试/退出：C-08、C-08a/b/c/d、EXIT-03 | 需求DEC-01/02已确认；运行待测 |
 | GAME-FR07 返回营火菜单与控制恢复；SRC-01、SRC-05 | G-UC-07/1～2 | A05 `GameSession`与旧游玩失效；A08菜单恢复；BR-GAME-01/04 | +返回后再次开始；−连续点击/恢复中旧指令不得触发：C-08、FLOW-01 | 待测 |
 | GAME-FR08 菜单/结算退出、输入隔离、离线不阻塞；SRC-01、SRC-05 | G-UC-08/1～2；关联G-UC-01/05 | A08退出与阶段权限；BR-GAME-01/07、NFR-GAME-01 | +Windows包从菜单/结算退出；−服务挂起仍可退出、点击不触发攻击：EXIT-01/02/03、BUILD-01 | 待测；PIE停止不作Windows进程退出证据 |
@@ -98,15 +99,15 @@
 
 | BRID及规则来源 | UC/步骤；模型职责或不变量 | 正反例/TCID；结果 |
 | --- | --- | --- |
-| BR-GAME-01 阶段权限与交接；[游戏流程](../02_Design_Doc/GDD/01_GameFlow.md) | G-UC-01～03、05、07/阶段交接；A05/A08 `GameSession` | +跳过/结束状态一致；−菜单/入场/结算的战斗输入不穿透：FLOW-01；待测 |
-| BR-GAME-02 唯一终局；同上 | G-UC-04/3、05/1；A05 `Playthrough/CombatResult/BossEncounter` | +指定目标胜负、同帧双方死亡按失败；−普通敌人/重复死亡/终局后事件不得再结算：MATCH-01、MATCH-01a/b；需求DEC-01已确认，运行待测 |
+| BR-GAME-01 阶段权限与交接；[游戏流程](../02_Design_Doc/GDD/01_GameFlow.md) | G-UC-01/2～4、G-UC-02/03/05/07阶段交接，A05/A08 `GameSession` | +跳过或自然结束后均交接控制。−菜单、入场、结算的战斗输入穿透。Main 菜单至探索的局部验证通过，完整 FLOW-01 待验 |
+| BR-GAME-02 唯一终局；同上 | G-UC-04/3、G-UC-05/1～4，A05 `Playthrough/CombatResult/BossEncounter` | +指定目标胜负、双方同帧死亡判负（DEC-01 已确认）。−普通敌人、重复死亡及终局后事件触发结算。MATCH-01、MATCH-01a 通过，MATCH-01b 已通过重复死亡与追加 GAS 伤害检查，真实 PPO 迟到回包待验 |
 | BR-GAME-03 重试起点与重置；同上、[重试分析](01_RetryObjectAnalysis.md#g-uc-06) | G-UC-06；A05游玩身份/遭遇关系，A08恢复出口 | +恢复可玩即完成、再次入场才建Episode；−恢复失败保持禁战斗，允许再试/回菜单，菜单失败可再试/退出：C-08、C-08a/c/d、EXIT-03；需求DEC-01已确认，运行待测 |
 | BR-GAME-04 旧响应与旧状态失效；同上 | G-UC-05～08与R-UC-02/3、6及其异常；A05身份、A08/A09/A10有效性 | +新局独立；−旧局请求/回执、重复委托不污染：C-08b、RL-FAULT-01f、RL-EPISODE-01、NPC-RECEIPT-01；待测 |
 | BR-GAME-05 防御分类；[战斗设计](../02_Design_Doc/GDD/03_CombatDesign.md) | G-UC-04/2；A05角色状态/守防压力 | +普通/重击分别防御；−不可防御攻击不能靠两类防御抵消：C-04～06；待测，DEC-04精确窗口 |
 | BR-GAME-06 动作合法；同上 | G-UC-04/1；A05 `Player.combatState`与`BossPolicy`，A09共享执行职责；完整条件归规则文字 | +合法启动；−忙碌、死亡、冷却、无效目标拒绝，Accepted≠命中：C-02/03、RL-ACTION-01；待测 |
 | BR-GAME-07 合法界面退出；[游戏流程](../02_Design_Doc/GDD/01_GameFlow.md) | G-UC-08/1～2；A08退出 | +菜单/结算退出；−网络挂起及恢复失败出口仍可退出：EXIT-01/02/03；待Windows实测 |
 | BR-RL-01 共享执行；[RL契约](../08_RL_Research/01_BossRLContract.md) | R-UC-02/4；A05能力、A07执行反馈、A09 | +BT/PPO同入口；−策略不能直接制造伤害/胜负：RL-ACTION-01；待测 |
-| BR-RL-02 请求及遭遇身份；同上 | G-UC-03/3、05/1与R-UC-02/2～3、6及其异常；A07观测/决策归属和策略段，A09 | +关联当前请求/来源段；−旧局、乱序、终局后响应被丢弃：RL-CONTRACT-01、RL-FAULT-01f、RL-EPISODE-01；需求DEC-02已确认，待测 |
+| BR-RL-02 请求及遭遇身份；同上 | G-UC-03/3、G-UC-05/1、3与R-UC-02/2～3、6及其异常；A07观测/决策归属和策略段，A09 | +关联当前请求/来源段；−旧局、乱序、终局后响应被丢弃：RL-CONTRACT-01、RL-FAULT-01f、RL-EPISODE-01；需求DEC-02已确认，待测 |
 | BR-RL-03 故障回退；同上 | R-UC-02/2～3异常、5及其保持BT分支；A09计数/接管，A07来源记录 | +完整合法响应清零、无动作不故障；−通信/协议/非法动作连续3次切BT保持到终局：RL-FAULT-01a～g；需求DEC-02已确认，运行待测、KI-01 |
 | BR-RL-04 冻结模型与兼容版本；同上、[训练来源](../08_RL_Research/02_TrainingHistory.md) | R-UC-01/3、02/1；A07模型/部署/选模 | +已选模型兼容并冻结；−缺来源/不兼容不标可部署：RL-MODEL-01、RL-CONTRACT-01；待核查 |
 | BR-RL-05 样本隔离与环境分报；[评估方案](../08_RL_Research/03_EvaluationProtocol.md) | R-UC-01/2、03/1～3；A07 `EvaluationRun/PolicySelection`及策略段 | +独测与选模分离，回退独立归组；−900局选模不作独测、回退局不混纯PPO、模拟器不代替UE：RL-COMPARE-01、RL-METRICS-01；待正式采集 |
@@ -123,11 +124,11 @@
 
 | 主要UC | 历史原Word定位 | 当前修订稿及模型对应 |
 | --- | --- | --- |
-| G-UC-01 开始游戏 | §6.2 TABLE12 | A02/A05/A08；重复开始、跳过交接与输入隔离 |
+| G-UC-01 开始游戏 | §6.2 TABLE12 | 4步对应开始请求、状态校验、开场、探索交接。A02/A05/A08 为完整项目分析基线，第7章补充包含本用例的设计类、顺序图与通信图 |
 | G-UC-02 探索关卡 | TABLE13 | A02/A05/A08；重复入口不重复建遭遇 |
 | G-UC-03 挑战Boss | TABLE14 | 高风险；异常绑定入场/开战步骤、是否建立Episode、失败出口，A08/A09 |
 | G-UC-04 进行战斗 | TABLE15 | 高风险；成功/拒绝/继续与终局交接分开，窗口配置DEC-04 |
-| G-UC-05 查看结算 | TABLE16 | 修订稿3步；DEC-01已确认同帧双方死亡按失败，唯一终局与结算退出同步A05/A08 |
+| G-UC-05 查看结算 | TABLE16 | 5步对应死亡归并、胜负裁定、终局收口、结果显示、后续选择。A02/A05/A08 为完整项目分析基线，第7章补充包含本用例的设计类、顺序图与通信图 |
 | G-UC-06 重试 | TABLE17→[本轮详规](01_RetryObjectAnalysis.md#g-uc-06) | 唯一深入样例；候选对象/CRC/不变量/BCE及关系；DEC-01恢复失败合法出口已确认，仍待运行 |
 | G-UC-07 返回菜单 | TABLE18 | A08；菜单交互恢复，旧游玩失效 |
 | G-UC-08 退出游戏 | TABLE19 | A08；菜单/结算入口与打包进程结束 |

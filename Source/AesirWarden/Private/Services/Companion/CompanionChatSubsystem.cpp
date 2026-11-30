@@ -1,4 +1,6 @@
 #include "Services/Companion/CompanionChatSubsystem.h"
+#include "Services/Companion/CompanionCombatSubsystem.h"
+#include "Services/Companion/CompanionRecoverySubsystem.h"
 
 #include "AesirWarden.h"
 #include "AI/Companion/TacticalOrderComponent.h"
@@ -62,6 +64,13 @@ void OverrideEnvironment(const TCHAR* Name, FString& Value)
 void UCompanionChatSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+	Collection.InitializeDependency<UCompanionCombatSubsystem>();
+	Collection.InitializeDependency<UCompanionRecoverySubsystem>();
+	UCompanionCombatSubsystem* Combat = GetGameInstance()->GetSubsystem<UCompanionCombatSubsystem>();
+	Combat->OnReplyReceived.AddUniqueDynamic(this, &UCompanionChatSubsystem::HandleCombatReply);
+	Combat->OnRequestFailed.AddUniqueDynamic(this, &UCompanionChatSubsystem::HandleCombatError);
+	Combat->OnEncounterBindingChanged.AddUObject(this, &UCompanionChatSubsystem::ApplyCombatBinding);
+	Combat->OnEncounterClosed.AddUObject(this, &UCompanionChatSubsystem::EndCombatHandoff);
 	const TCHAR* Section = TEXT("Aesir.Companion");
 	GConfig->GetString(Section, TEXT("ServiceBaseUrl"), ServiceBaseUrl, GGameIni);
 	GConfig->GetString(Section, TEXT("GameId"), ExpectedGameId, GGameIni);
@@ -86,11 +95,29 @@ void UCompanionChatSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 void UCompanionChatSubsystem::Deinitialize()
 {
+	if (UCompanionCombatSubsystem* Combat = GetGameInstance()->GetSubsystem<UCompanionCombatSubsystem>())
+	{
+		Combat->OnReplyReceived.RemoveAll(this);
+		Combat->OnRequestFailed.RemoveAll(this);
+		Combat->OnEncounterBindingChanged.RemoveAll(this);
+		Combat->OnEncounterClosed.RemoveAll(this);
+	}
 	FTSTicker::GetCoreTicker().RemoveTicker(HeartbeatTickerHandle);
 	FWorldDelegates::OnWorldCleanup.Remove(WorldCleanupHandle);
 	InvalidateSession(true);
 	BearerToken.Empty();
 	Super::Deinitialize();
+}
+
+void UCompanionChatSubsystem::HandleCombatReply(const FCompanionChatReply& Reply)
+{
+	if (bCombatHandoff && !bInvalidating) { OnReplyReceived.Broadcast(Reply); }
+}
+
+void UCompanionChatSubsystem::HandleCombatError(const FString& Error)
+{
+	// A binding rejection closes the handoff before reporting its final error.
+	if (!bInvalidating) { OnRequestFailed.Broadcast(Error); }
 }
 
 bool UCompanionChatSubsystem::ConfigureSession(const FString& BaseUrl, const FString& GameId, const FString& SaveId)
@@ -125,8 +152,69 @@ void UCompanionChatSubsystem::SetSelectedCompanionId(const FString& CompanionId)
 
 void UCompanionChatSubsystem::ResetConversation()
 {
+	if (bCombatHandoff)
+	{
+		if (UCompanionCombatSubsystem* Combat = GetGameInstance()->GetSubsystem<UCompanionCombatSubsystem>())
+		{
+			Combat->CancelPendingRequests();
+		}
+		OnConversationReset.Broadcast();
+		return;
+	}
 	InvalidateSession(true);
 	bReconnectRequired = false;
+}
+
+void UCompanionChatSubsystem::PrepareCombatSession()
+{
+	if (bCombatHandoff || !RefreshLocalContext() || bBindingReady || bConnecting) { return; }
+	FGuid SaveGuid;
+	if (!FGuid::Parse(CurrentSaveId, SaveGuid) || !IsServiceUrl(ServiceBaseUrl)) { return; }
+	bReconnectRequired = false;
+	DiscoverContext();
+}
+
+bool UCompanionChatSubsystem::BeginCombatHandoff(CompanionScoped::FBinding& OutBinding,
+	FString& OutBaseUrl, AAesirCompanionCharacter*& OutCompanion)
+{
+	PrepareCombatSession();
+	if (bInvalidating || bCombatHandoff || !bBindingReady || bConnecting || ActiveStep.IsValid() ||
+		UncertainStep.IsValid() || !PendingSteps.IsEmpty() || !RefreshLocalContext() ||
+		!Binding.EncounterId.IsEmpty() || !SessionCompanion.IsValid()) { return false; }
+	++ContextGeneration;
+	AppliedDirectiveIds.Empty();
+	bCombatHandoff = true;
+	OutBinding = Binding;
+	OutBaseUrl = ServiceBaseUrl;
+	OutCompanion = SessionCompanion.Get();
+	UE_LOG(LogAesirWarden, Display, TEXT("Companion chat mode changed: mode=combat run=%s"), *Binding.RunId);
+	OnCombatHandoffStarted.Broadcast();
+	return true;
+}
+
+void UCompanionChatSubsystem::ApplyCombatBinding(const CompanionScoped::FBinding& UpdatedBinding)
+{
+	if (!bCombatHandoff || UpdatedBinding.GameId != Binding.GameId ||
+		UpdatedBinding.PlayerId != Binding.PlayerId || UpdatedBinding.SaveId != Binding.SaveId ||
+		UpdatedBinding.CompanionId != Binding.CompanionId || UpdatedBinding.MemoryEpoch != Binding.MemoryEpoch ||
+		UpdatedBinding.ServiceInstanceId != Binding.ServiceInstanceId || UpdatedBinding.RunId != Binding.RunId ||
+		UpdatedBinding.RunBindingId != Binding.RunBindingId || UpdatedBinding.ControlRevision != Binding.ControlRevision ||
+		UpdatedBinding.EncounterRevision < Binding.EncounterRevision ||
+		(UpdatedBinding.EncounterRevision == Binding.EncounterRevision && UpdatedBinding.EncounterId != Binding.EncounterId))
+	{
+		return;
+	}
+	Binding = UpdatedBinding;
+}
+
+void UCompanionChatSubsystem::EndCombatHandoff()
+{
+	if (!bCombatHandoff) { return; }
+	bCombatHandoff = false;
+	// A failed encounter close must not let exploration reuse an active encounter.
+	if (!Binding.EncounterId.IsEmpty()) { InvalidateSession(true); }
+	bReconnectRequired = false;
+	NextHeartbeatAt = FPlatformTime::Seconds() + HeartbeatInterval;
 }
 
 void UCompanionChatSubsystem::HandleWorldCleanup(UWorld* World, bool, bool)
@@ -162,7 +250,7 @@ bool UCompanionChatSubsystem::RefreshLocalContext()
 	UWorld* World = GetWorld();
 	APawn* Player = IsValid(World) ? UGameplayStatics::GetPlayerPawn(World, 0) : nullptr;
 	AAesirCompanionCharacter* Companion = nullptr;
-	if (IsExplorationActive())
+	if (IsExplorationActive() || bCombatHandoff)
 	{
 		for (TActorIterator<AAesirCompanionCharacter> It(World); It; ++It)
 		{
@@ -176,7 +264,7 @@ bool UCompanionChatSubsystem::RefreshLocalContext()
 		bAlive &= AesirPlayer->GetGASHealth() > 0.0f;
 	}
 	const UTacticalOrderComponent* Orders = IsValid(Companion) ? Companion->FindComponentByClass<UTacticalOrderComponent>() : nullptr;
-	if (IsValid(Orders) && Orders->IsEncounterActive()) { bAlive = false; }
+	if (!bCombatHandoff && IsValid(Orders) && Orders->IsEncounterActive()) { bAlive = false; }
 	if (!bAlive)
 	{
 		if (bContextActive || bConnecting || bBindingReady || !DesiredRunId.IsEmpty()) { InvalidateSession(true); }
@@ -200,6 +288,7 @@ bool UCompanionChatSubsystem::RefreshLocalContext()
 bool UCompanionChatSubsystem::TickHeartbeat(float)
 {
 	if (!RefreshLocalContext()) { return true; }
+	if (bCombatHandoff) { return true; }
 	if (!PendingSteps.IsEmpty()) { PumpQueue(); }
 	const double Now = FPlatformTime::Seconds();
 	if (Now >= NextHeartbeatAt && !ActiveStep.IsValid() && PendingSteps.IsEmpty() &&
@@ -218,31 +307,51 @@ bool UCompanionChatSubsystem::TickHeartbeat(float)
 	return true;
 }
 
-void UCompanionChatSubsystem::SendChatMessage(const FString& Text)
+bool UCompanionChatSubsystem::SendChatMessage(const FString& Text)
 {
-	if (bInvalidating) { return; }
 	const FString Trimmed = Text.TrimStartAndEnd();
-	if (Trimmed.IsEmpty() || Trimmed.Len() > 500) { OnRequestFailed.Broadcast(TEXT("请输入 1 到 500 个字符。")); return; }
+	const auto Reject = [this, &Trimmed](const TCHAR* Reason, const TCHAR* Message)
+	{
+		UE_LOG(LogAesirWarden, Display, TEXT("Companion chat send rejected: reason=%s chars=%d combat=%d"),
+			Reason, Trimmed.Len(), bCombatHandoff);
+		OnRequestFailed.Broadcast(Message);
+		return false;
+	};
+	if (bInvalidating)
+	{
+		// Reset listeners may attempt another send. Do not broadcast an error
+		// from inside this guard and recursively re-enter those listeners.
+		UE_LOG(LogAesirWarden, Display, TEXT("Companion chat send rejected: reason=SESSION_INVALIDATING chars=%d combat=%d"),
+			Trimmed.Len(), bCombatHandoff);
+		return false;
+	}
+	if (Trimmed.IsEmpty() || Trimmed.Len() > 500) { return Reject(TEXT("INVALID_TEXT_LENGTH"), TEXT("请输入 1 到 500 个字符。")); }
 	FGuid SaveGuid;
 	if (!FGuid::Parse(CurrentSaveId, SaveGuid))
 	{
-		OnRequestFailed.Broadcast(TEXT("队友服务尚未关联当前存档，请先完成连接配置。")); return;
+		return Reject(TEXT("SAVE_NOT_CONFIGURED"), TEXT("队友服务尚未关联当前存档，请先完成连接配置。"));
+	}
+	if (bCombatHandoff)
+	{
+		UE_LOG(LogAesirWarden, Display, TEXT("Companion chat send routed: mode=combat chars=%d"), Trimmed.Len());
+		UCompanionCombatSubsystem* Combat = GetGameInstance()->GetSubsystem<UCompanionCombatSubsystem>();
+		return Combat ? Combat->SendCombatMessage(Trimmed) : Reject(TEXT("COMBAT_UNAVAILABLE"), TEXT("队友战斗会话不可用，请稍后重新发送。"));
 	}
 	if (!RefreshLocalContext())
 	{
-		OnRequestFailed.Broadcast(TEXT("当前无法对话：请在探索阶段选择存活的队友。")); return;
+		return Reject(TEXT("EXPLORATION_CONTEXT_UNAVAILABLE"), TEXT("当前无法对话：请在探索阶段选择存活的队友。"));
 	}
 	if (bRequireBearer && BearerToken.IsEmpty())
 	{
-		OnRequestFailed.Broadcast(TEXT("队友服务缺少登录凭据，请重新连接。")); return;
+		return Reject(TEXT("CREDENTIAL_MISSING"), TEXT("队友服务缺少登录凭据，请重新连接。"));
 	}
 	if (UncertainStep.IsValid())
 	{
-		OnRequestFailed.Broadcast(TEXT("上一条请求结果未确认；可在原预算内重试，或取消后再发送新指令。")); return;
+		return Reject(TEXT("REQUEST_UNCERTAIN"), TEXT("上一条请求结果未确认；可在原预算内重试，或取消后再发送新指令。"));
 	}
 	if (PendingSteps.Num() >= MaxQueuedMessages)
 	{
-		OnRequestFailed.Broadcast(TEXT("待发送消息已满，请等待当前对话完成。")); return;
+		return Reject(TEXT("QUEUE_FULL"), TEXT("待发送消息已满，请等待当前对话完成。"));
 	}
 	bReconnectRequired = false;
 	auto Step = MakeShared<FPendingStep>();
@@ -250,7 +359,9 @@ void UCompanionChatSubsystem::SendChatMessage(const FString& Text)
 	Step->Text = Trimmed;
 	Step->bPlayerCommand = true;
 	PendingSteps.Add(Step);
+	UE_LOG(LogAesirWarden, Display, TEXT("Companion chat send queued: mode=exploration request=%s chars=%d"), *Step->RequestId, Trimmed.Len());
 	PumpQueue();
+	return true;
 }
 
 void UCompanionChatSubsystem::PumpQueue()
@@ -327,6 +438,7 @@ void UCompanionChatSubsystem::DiscoverContext()
 			{
 				FailSession(Error); return;
 			}
+			GetGameInstance()->GetSubsystem<UCompanionRecoverySubsystem>()->ObserveBinding(Discovered, ServiceBaseUrl);
 			if (Discovered.RunId == DesiredRunId && !Discovered.RunBindingId.IsEmpty() && Discovered.EncounterId.IsEmpty())
 			{
 				Binding = Discovered;
@@ -359,6 +471,7 @@ void UCompanionChatSubsystem::BindRun(const CompanionScoped::FBinding& Discovere
 				FailSession(Error); return;
 			}
 			Binding = Bound;
+			GetGameInstance()->GetSubsystem<UCompanionRecoverySubsystem>()->ObserveBinding(Bound, ServiceBaseUrl);
 			bBindingReady = true;
 			bConnecting = false;
 			UE_LOG(LogAesirWarden, Display, TEXT("Companion scoped run bound: run=%s companion=%s"), *Binding.RunId, *Binding.CompanionId);
@@ -432,8 +545,8 @@ void UCompanionChatSubsystem::SendAgentStep(TSharedPtr<FPendingStep> Step)
 	Body->SetObjectField(TEXT("timing"), Timing);
 	if (Step->bPlayerCommand)
 	{
-		UE_LOG(LogAesirWarden, Display, TEXT("Companion scoped request: request=%s run=%s companion=%s age_ms=%.1f"),
-			*Step->RequestId, *Step->Binding.RunId, *Step->Binding.CompanionId, ElapsedMs);
+		UE_LOG(LogAesirWarden, Display, TEXT("Companion scoped request: request=%s run=%s companion=%s age_ms=%.1f origin=player_command chars=%d"),
+			*Step->RequestId, *Step->Binding.RunId, *Step->Binding.CompanionId, ElapsedMs, Step->Text.Len());
 	}
 	ActiveHttpRequest = MakeRequest(TEXT("/agent/step"), Body);
 	ActiveHttpRequest->OnProcessRequestComplete().BindUObject(this, &UCompanionChatSubsystem::HandleAgentStepResponse, Step);
@@ -451,6 +564,10 @@ void UCompanionChatSubsystem::SendAgentStep(TSharedPtr<FPendingStep> Step)
 
 bool UCompanionChatSubsystem::RetryLastMessage()
 {
+	if (bCombatHandoff)
+	{
+		return GetGameInstance()->GetSubsystem<UCompanionCombatSubsystem>()->RetryLastCombatRequest();
+	}
 	if (!RefreshLocalContext() || !UncertainStep.IsValid() || ActiveStep.IsValid() || UncertainStep->Generation != ContextGeneration) { return false; }
 	ActiveStep = UncertainStep;
 	UncertainStep.Reset();
@@ -466,8 +583,9 @@ void UCompanionChatSubsystem::HandleAgentStepResponse(FHttpRequestPtr, FHttpResp
 	FString Error;
 	if (!ReadResponse(Response, bSucceeded, Root, Error))
 	{
-		UE_LOG(LogAesirWarden, Display, TEXT("Companion scoped response unavailable: request=%s elapsed_ms=%.1f"),
-			*Step->RequestId, (FPlatformTime::Seconds() - Step->FirstSentAt) * 1000.0);
+		UE_LOG(LogAesirWarden, Display, TEXT("Companion scoped response unavailable: request=%s elapsed_ms=%.1f origin=%s"),
+			*Step->RequestId, (FPlatformTime::Seconds() - Step->FirstSentAt) * 1000.0,
+			Step->bPlayerCommand ? TEXT("player_command") : TEXT("heartbeat"));
 		if (!Step->bPlayerCommand)
 		{
 			// A failed background probe cannot monopolize the player's recovery slot.
@@ -503,8 +621,9 @@ void UCompanionChatSubsystem::HandleAgentStepResponse(FHttpRequestPtr, FHttpResp
 	}
 	if (Step->Generation != ContextGeneration) { return; }
 	bHeartbeatFailureLogged = false;
-	UE_LOG(LogAesirWarden, Display, TEXT("Companion scoped response: request=%s run=%s companion=%s directive=%s elapsed_ms=%.1f"),
-		*Step->RequestId, *Step->Binding.RunId, *Step->Binding.CompanionId, bHasDirective ? *Directive.DirectiveId : TEXT("none"), (Now - Step->FirstSentAt) * 1000.0);
+	UE_LOG(LogAesirWarden, Display, TEXT("Companion scoped response: request=%s run=%s companion=%s directive=%s elapsed_ms=%.1f origin=%s"),
+		*Step->RequestId, *Step->Binding.RunId, *Step->Binding.CompanionId, bHasDirective ? *Directive.DirectiveId : TEXT("none"),
+		(Now - Step->FirstSentAt) * 1000.0, Step->bPlayerCommand ? TEXT("player_command") : TEXT("heartbeat"));
 	if (Step->bPlayerCommand)
 	{
 		if (Reply.ReplyText.IsEmpty()) { Reply.ReplyText = bHasDirective ? TEXT("收到。") : TEXT("暂时没有可执行指令。"); }
@@ -556,6 +675,17 @@ void UCompanionChatSubsystem::InvalidateSession(bool bEndRun, bool bPreserveRun)
 {
 	if (bInvalidating) { return; }
 	TGuardValue<bool> InvalidationGuard(bInvalidating, true);
+	if (bCombatHandoff)
+	{
+		bCombatHandoff = false;
+		// The run owner must retire combat before another save, NPC or world can reuse it.
+		if (UCompanionCombatSubsystem* Combat = GetGameInstance()->GetSubsystem<UCompanionCombatSubsystem>())
+		{
+			Combat->AbortCombatEncounter(TEXT("CONTEXT_INVALIDATED"));
+		}
+		bEndRun = true;
+		bPreserveRun = false;
+	}
 	++ContextGeneration; // Invalidate local callbacks before any remote cancellation.
 	if (ActiveHttpRequest.IsValid())
 	{
@@ -566,6 +696,10 @@ void UCompanionChatSubsystem::InvalidateSession(bool bEndRun, bool bPreserveRun)
 	SendCancellation(ActiveStep);
 	SendCancellation(UncertainStep);
 	if (bEndRun) { SendRunEnd(); }
+	if (UCompanionRecoverySubsystem* Recovery = GetGameInstance()->GetSubsystem<UCompanionRecoverySubsystem>())
+	{
+		Recovery->SuspendSession();
+	}
 	ActiveStep.Reset(); UncertainStep.Reset(); PendingSteps.Empty(); AppliedDirectiveIds.Empty();
 	if (!bPreserveRun) { Binding = CompanionScoped::FBinding(); }
 	bBindingReady = false; bConnecting = false; bContextActive = false;

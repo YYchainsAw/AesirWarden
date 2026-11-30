@@ -1,8 +1,17 @@
 #include "AI/Companion/AesirCompanionAIController.h"
 
 #include "AI/Companion/TacticalOrderComponent.h"
+#include "AI/Companion/AesirCompanionCombatComponent.h"
+#include "AI/Companion/BehaviorTree/AesirBTTask_ExecuteCompanionDirective.h"
 #include "AesirWarden.h"
 #include "BrainComponent.h"
+#include "BehaviorTree/BehaviorTree.h"
+#include "BehaviorTree/BehaviorTreeComponent.h"
+#include "BehaviorTree/BTCompositeNode.h"
+#include "BehaviorTree/BlackboardComponent.h"
+#include "BehaviorTree/Blackboard/BlackboardKeyType_Bool.h"
+#include "BehaviorTree/Blackboard/BlackboardKeyType_String.h"
+#include "BehaviorTree/Blackboard/BlackboardKeyType_Object.h"
 #include "Characters/Companion/AesirCompanionCharacter.h"
 #include "Characters/Player/AesirPlayerCharacter.h"
 #include "Combat/AesirHealthComponent.h"
@@ -19,6 +28,20 @@ namespace
 {
 	constexpr float FollowAcceptanceRadius = 140.0f;
 	constexpr int32 MaxRememberedDirectiveIds = 256;
+	const FName CombatPendingKey(TEXT("ScopedCombatHasDirective"));
+	const FName CombatDirectiveKey(TEXT("ScopedCombatDirectiveId"));
+	const FName CombatTargetKey(TEXT("ScopedCombatTarget"));
+
+	bool ContainsCombatTask(const UBTCompositeNode* Composite)
+	{
+		if (!Composite) { return false; }
+		for (const FBTCompositeChild& Child : Composite->Children)
+		{
+			if ((Child.ChildTask && Child.ChildTask->IsA<UAesirBTTask_ExecuteCompanionDirective>()) ||
+				ContainsCombatTask(Child.ChildComposite)) { return true; }
+		}
+		return false;
+	}
 }
 
 void AAesirCompanionAIController::OnPossess(APawn* InPawn)
@@ -38,6 +61,11 @@ void AAesirCompanionAIController::OnPossess(APawn* InPawn)
 	}
 	if (IsValid(InPawn))
 	{
+		ScopedCombatComponent = InPawn->FindComponentByClass<UAesirCompanionCombatComponent>();
+		if (UAesirCompanionCombatComponent* Combat = ScopedCombatComponent.Get())
+		{
+			Combat->OnPendingDirectiveChanged.AddUObject(this, &AAesirCompanionAIController::UpdateCombatBlackboard);
+		}
 		CompanionHealth = InPawn->FindComponentByClass<UAesirHealthComponent>();
 		if (UAesirHealthComponent* Health = CompanionHealth.Get())
 		{
@@ -50,6 +78,7 @@ void AAesirCompanionAIController::OnPossess(APawn* InPawn)
 		{
 			Chat->OnDirectiveReceived.AddUniqueDynamic(this, &AAesirCompanionAIController::HandleAgentDirective);
 			Chat->OnConversationReset.AddUniqueDynamic(this, &AAesirCompanionAIController::HandleConversationReset);
+			Chat->OnCombatHandoffStarted.AddUniqueDynamic(this, &AAesirCompanionAIController::HandleConversationReset);
 		}
 	}
 	StartDefaultBehavior();
@@ -101,9 +130,54 @@ void AAesirCompanionAIController::StartDefaultBehavior()
 			return;
 	}
 	UBrainComponent* Brain = GetBrainComponent();
-	if (!Brain || !Brain->IsRunning())
+	const UBehaviorTreeComponent* BehaviorTree = Cast<UBehaviorTreeComponent>(Brain);
+	const bool bTreePaused = BehaviorTree && BehaviorTree->TreeHasBeenStarted() && BehaviorTree->IsPaused();
+	if (!Brain || (!Brain->IsRunning() && !bTreePaused))
 	{
 		RunBehaviorTree(BehaviorTreeAsset);
+	}
+	ConfigureCombatBehaviorTree();
+}
+
+void AAesirCompanionAIController::ConfigureCombatBehaviorTree()
+{
+	UAesirCompanionCombatComponent* Combat = ScopedCombatComponent.Get();
+	if (!Combat) { return; }
+	const UBehaviorTreeComponent* Tree = Cast<UBehaviorTreeComponent>(GetBrainComponent());
+	const UBlackboardComponent* CombatBlackboard = GetBlackboardComponent();
+	const bool bSchemaMatches = CombatBlackboard &&
+		CombatBlackboard->GetKeyType(CombatBlackboard->GetKeyID(CombatPendingKey)) == UBlackboardKeyType_Bool::StaticClass() &&
+		CombatBlackboard->GetKeyType(CombatBlackboard->GetKeyID(CombatDirectiveKey)) == UBlackboardKeyType_String::StaticClass() &&
+		CombatBlackboard->GetKeyType(CombatBlackboard->GetKeyID(CombatTargetKey)) == UBlackboardKeyType_Object::StaticClass();
+	const bool bReady = Tree && Tree->TreeHasBeenStarted() && Tree->GetRootTree() == BehaviorTreeAsset && BehaviorTreeAsset &&
+		ContainsCombatTask(BehaviorTreeAsset->RootNode) && bSchemaMatches;
+	Combat->SetBehaviorTreeRoutingEnabled(bReady);
+	if (bReady)
+	{
+		UE_LOG(LogAesirWarden, Display, TEXT("Companion BT combat routing ready: controller=%s tree=%s"),
+			*GetName(), *GetNameSafe(BehaviorTreeAsset));
+	}
+	UpdateCombatBlackboard();
+}
+
+void AAesirCompanionAIController::UpdateCombatBlackboard()
+{
+	UBlackboardComponent* CombatBlackboard = GetBlackboardComponent();
+	UAesirCompanionCombatComponent* Combat = ScopedCombatComponent.Get();
+	if (!CombatBlackboard || CombatBlackboard->GetKeyID(CombatPendingKey) == FBlackboard::InvalidKey) { return; }
+	const bool bPending = Combat && Combat->IsBehaviorTreeRoutingEnabled() && Combat->HasPendingCombatDirective();
+	if (bPending)
+	{
+		// Publish the identity and target before the decorator observes its wake-up key.
+		CombatBlackboard->SetValueAsString(CombatDirectiveKey, Combat->GetPendingCombatDirectiveId());
+		CombatBlackboard->SetValueAsObject(CombatTargetKey, Combat->GetCombatTarget());
+		CombatBlackboard->SetValueAsBool(CombatPendingKey, true);
+	}
+	else
+	{
+		CombatBlackboard->SetValueAsBool(CombatPendingKey, false);
+		CombatBlackboard->ClearValue(CombatDirectiveKey);
+		CombatBlackboard->ClearValue(CombatTargetKey);
 	}
 }
 
@@ -246,6 +320,13 @@ void AAesirCompanionAIController::HandleConversationReset()
 
 void AAesirCompanionAIController::HandleFlowStateChanged(EAesirLevelFlowState, EAesirLevelFlowState NewState)
 {
+	if (NewState != EAesirLevelFlowState::BossCombat)
+	{
+		if (UAesirCompanionCombatComponent* Combat = ScopedCombatComponent.Get())
+		{
+			Combat->ResetCombatContext(TEXT("PHASE_ENDED"));
+		}
+	}
 	ResetExplorationCommand(false);
 	AppliedDirectiveIds.Reset();
 	bWaitingForLevelStart = NewState == EAesirLevelFlowState::Uninitialized ||
@@ -267,6 +348,10 @@ void AAesirCompanionAIController::HandleFlowStateChanged(EAesirLevelFlowState, E
 
 void AAesirCompanionAIController::HandleCompanionDeath(AController*, AActor*)
 {
+	if (UAesirCompanionCombatComponent* Combat = ScopedCombatComponent.Get())
+	{
+		Combat->ResetCombatContext(TEXT("COMPANION_DEAD"));
+	}
 	ResetExplorationCommand(false);
 	StopMovement();
 	if (UBrainComponent* Brain = GetBrainComponent())
@@ -275,12 +360,21 @@ void AAesirCompanionAIController::HandleCompanionDeath(AController*, AActor*)
 
 void AAesirCompanionAIController::ReleaseBindings()
 {
+	if (UAesirCompanionCombatComponent* Combat = ScopedCombatComponent.Get())
+	{
+		Combat->OnPendingDirectiveChanged.RemoveAll(this);
+		Combat->SetBehaviorTreeRoutingEnabled(false);
+		Combat->ResetCombatContext(TEXT("CONTROLLER_RELEASED"));
+	}
+	ScopedCombatComponent.Reset();
+	UpdateCombatBlackboard();
 	if (UGameInstance* Instance = GetGameInstance())
 	{
 		if (UCompanionChatSubsystem* Chat = Instance->GetSubsystem<UCompanionChatSubsystem>())
 		{
 			Chat->OnDirectiveReceived.RemoveDynamic(this, &AAesirCompanionAIController::HandleAgentDirective);
 			Chat->OnConversationReset.RemoveDynamic(this, &AAesirCompanionAIController::HandleConversationReset);
+			Chat->OnCombatHandoffStarted.RemoveDynamic(this, &AAesirCompanionAIController::HandleConversationReset);
 		}
 	}
 	if (AAesirLevelFlowDirector* Flow = LevelFlowDirector.Get())

@@ -230,6 +230,22 @@ bool FCompanionScopedActionsTest::RunTest(const FString& Parameters)
 		Root, Binding(), RequestId, SnapshotId, 100.0, 100.5, Reply, Directive, bHasDirective, Error));
 	TestFalse(TEXT("Autonomy cannot execute in the text-only exploration slice"), bHasDirective);
 	TestTrue(TEXT("Suppressed autonomous output has no executable identity"), Directive.DirectiveId.IsEmpty());
+	Child(Root, TEXT("directive"))->SetObjectField(TEXT("payload"), MakeShared<FJsonObject>());
+	bHasDirective = true;
+	TestTrue(TEXT("Service autonomous follow with its implicit player target is valid"), CompanionScoped::ValidateAgentResponse(
+		Root, Binding(), RequestId, SnapshotId, 100.0, 100.5, Reply, Directive, bHasDirective, Error));
+	TestEqual(TEXT("Implicit autonomous follow preserves the reply"), Reply.ReplyText, FString(TEXT("Following you.")));
+	TestFalse(TEXT("Implicit autonomous follow cannot override the existing behavior tree"), bHasDirective);
+	TestTrue(TEXT("Implicit autonomous follow exposes no executable identity or target"),
+		Directive.DirectiveId.IsEmpty() && Directive.TargetId.IsEmpty() && Directive.Payload.IsEmpty());
+	Child(Child(Root, TEXT("directive")), TEXT("payload"))->SetStringField(TEXT("target_id"), TEXT("encounter.primary_hostile"));
+	TestFalse(TEXT("Autonomous follow cannot smuggle a hostile target"), Validate(Root));
+	Child(Child(Root, TEXT("directive")), TEXT("payload"))->SetStringField(TEXT("target_id"), TEXT("party.player"));
+	Child(Child(Root, TEXT("directive")), TEXT("payload"))->SetStringField(TEXT("x"), TEXT("10000"));
+	TestFalse(TEXT("Autonomous follow cannot smuggle extra movement parameters"), Validate(Root));
+	Root = AgentResponse();
+	Child(Root, TEXT("directive"))->SetObjectField(TEXT("payload"), MakeShared<FJsonObject>());
+	TestFalse(TEXT("Player-command follow must still explicitly name the current player"), Validate(Root));
 	Root = AgentResponse();
 	Root->SetStringField(TEXT("action"), TEXT("none"));
 	TestFalse(TEXT("None cannot contain an executable directive"), Validate(Root));

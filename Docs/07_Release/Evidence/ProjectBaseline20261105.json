@@ -1,0 +1,60 @@
+{
+  "date": "2026-11-05",
+  "issue": "https://github.com/YYchainsAw/AesirWarden/issues/1",
+  "snapshot_id": "20261105-G0-01",
+  "snapshot_root": "D:\\YYchainsaw\\Builds\\AesirWarden\\Baselines\\20261105-G0-01",
+  "restore_root": "D:\\YYchainsaw\\Builds\\AesirWarden\\RestoreChecks\\20261105-G0-01\\Project",
+  "source_head": "2adad0ad141b31148ce1216febf8f97c4b8a03ed",
+  "source_branch": "docs/project-baseline-20261105",
+  "dirty_worktree_captured": true,
+  "file_count": 14492,
+  "total_bytes": 29202668027,
+  "manifest_sha256": "8420aae4674cb50a9a6afa1b40bcce47bccea9598820e09067ef886c0bcf8231",
+  "snapshot_checksum_failures": 0,
+  "restored_post_run_checksum_failures": 0,
+  "history_bundle_verified": true,
+  "editor_build": {
+    "result": "Succeeded",
+    "actions": 93,
+    "seconds": 151.49,
+    "configuration": "AesirWardenEditor Win64 Development"
+  },
+  "menu_tests": {
+    "reportCreatedOn": "2026.11.05-03.03.05",
+    "succeeded": 16,
+    "succeededWithWarnings": 0,
+    "failed": 0,
+    "notRun": 0,
+    "inProcess": 0,
+    "comparisonExported": false,
+    "comparisonExportDirectory": ""
+  },
+  "asset_load_checks": 9,
+  "boss_rl_default": false,
+  "boss_tree": "/Game/Aesir/AI/Boss/BT_AesirBoss.BT_AesirBoss",
+  "main_external_actors": 8823,
+  "main_external_objects": 89,
+  "main_smoke_passed": true,
+  "main_bosses_idle_before_start": 3,
+  "main_player_health_menu": 150,
+  "npc_requests_isolated": true,
+  "rl_service_required": false,
+  "restore_script_tests": {
+    "passed": 6,
+    "failed": 0
+  },
+  "initial_restore_attempt": {
+    "result": "stopped_by_path_guard",
+    "resolved": true,
+    "failure_copy_preserved": "D:\\YYchainsaw\\Builds\\AesirWarden\\RestoreChecks\\20261105-G0-01\\Project-FailedAttempt1",
+    "resolution": "Pre-create and resolve all destination parents before parallel file copy; use hashed recovery-tools helper"
+  },
+  "warnings_and_limits": [
+    "MSVC 14.51.36260 is newer than the engine preferred compiler; engine Character.h GetMovementBase deprecation warnings retained",
+    "Main -game logs editor widget registrations, GameplayCueNotifyPaths, HLODUtilities and AlembicLibrary import warnings; startup smoke passed, cooked impact not assessed",
+    "Third-party license acquisition records remain incomplete; private restore does not grant standalone redistribution permission",
+    "Main smoke covers menu, idle combat gate, stand-up, camera, HUD and input; full Boss result/retry and Windows cooked package remain separate tasks"
+  ],
+  "passed": true,
+  "evidence_directory": "D:\\YYchainsaw\\Builds\\AesirWarden\\Baselines\\20261105-G0-01\\verification"
+}

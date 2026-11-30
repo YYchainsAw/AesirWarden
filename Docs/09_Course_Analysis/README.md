@@ -9,6 +9,7 @@
 | [Word需求文档](Word/AesirWarden需求分析文档.docx) | 阅读或提交完整课程需求书 |
 | [重试对象分析](01_RetryObjectAnalysis.md) | 理解G-UC-06的候选对象、CRC、不变量、关联和BCE |
 | [需求追踪](02_Traceability.md) | 查FR、UC、业务规则、UML与验收的对应 |
+| [设计类图追踪](04_DesignClassTraceability.md) | 按18个用例对照需求、分析图、设计图、源码证据及未实现或未核验边界 |
 | [建模与修订记录](03_AIModelingEvidence.md) | 查看真实需求答复、AI初稿问题、修改过程和检查结果 |
 | [课程要求对照报告](Evidence/CourseReview.md) | 回查课件依据及PDF物理页码 |
 | [UML索引](../UML/README.md) | 打开当前可编辑图源及Desktop导出图 |

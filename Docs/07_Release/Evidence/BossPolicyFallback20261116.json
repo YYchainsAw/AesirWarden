@@ -1,0 +1,243 @@
+{
+  "date_local": "2026-11-16",
+  "timezone": "Asia/Shanghai",
+  "issue": "https://github.com/YYchainsAw/AesirWarden/issues/2",
+  "issue_fully_accepted": false,
+  "upstream_contract_commit": "3cb11368d0c94da429c39caa0d6d7f93e164aee1",
+  "git": {
+    "sha": "2adad0ad141b31148ce1216febf8f97c4b8a03ed",
+    "branch": "fix/boss-policy-failure-fallback",
+    "dirty": true,
+    "changed_path_count": 82
+  },
+  "source_sha256": {
+    "Source/AesirWarden/Private/AI/Boss/AesirBossPolicyClientComponent.cpp": "0a23bf38aea02edf3f2ca3a7964bd232afaf7a5d8bce1b74e5ac7430980ae19c",
+    "Source/AesirWarden/Public/AI/Boss/AesirBossPolicyClientComponent.h": "6bfff2989c97b3563550410359f49bdccfb004d2e8fbe096e9f8d7e9c436bd5c",
+    "Source/AesirWarden/Private/Tests/AesirBossPolicyClientTests.cpp": "4e3c8e16a982eded7d4868bd4d0eacde8c0869bfcc8a114fb4de4a72cd0fc2e4",
+    "Scripts/Boss/verify_policy_fallback.py": "f10f6f2331a10691c86c0372f3815428a74fe0de5c576719d1f1a56d4da50a6f"
+  },
+  "production_editor_build": {
+    "result": "Succeeded",
+    "actions": 34,
+    "seconds": 101.9,
+    "log": "D:\\YYchainsaw\\Unreal-Projects\\AesirWarden\\Saved\\Verification\\BossPolicy\\ProductionBuild20261116.log",
+    "sha256": "585a5bff1a122841c7ba0620a6e3ec93cd89be91ce5629fe0394046d074608b7"
+  },
+  "final_build": {
+    "command": [
+      "D:\\Program Files\\Epic\\UE_5.8\\Engine\\Build\\BatchFiles\\Build.bat",
+      "AesirWardenEditor",
+      "Win64",
+      "Development",
+      "-Project=D:\\YYchainsaw\\Unreal-Projects\\AesirWarden\\AesirWarden.uproject",
+      "-WaitMutex",
+      "-NoHotReloadFromIDE"
+    ],
+    "exit_code": 0,
+    "timed_out": false,
+    "duration_seconds": 7.844
+  },
+  "final_verification_seconds": 27.375,
+  "automation": {
+    "counts": {
+      "succeeded": 14,
+      "succeededWithWarnings": 2,
+      "failed": 0,
+      "notRun": 0,
+      "inProcess": 0
+    },
+    "tests": [
+      {
+        "name": "Aesir.Boss.Policy.Http.disconnect",
+        "state": "Success",
+        "warnings": 29,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.3410404920578003
+      },
+      {
+        "name": "Aesir.Boss.Policy.Http.http_failure",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.3331463038921356
+      },
+      {
+        "name": "Aesir.Boss.Policy.Http.invalid_action",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.3418321907520294
+      },
+      {
+        "name": "Aesir.Boss.Policy.Http.invalid_json",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.3414176106452942
+      },
+      {
+        "name": "Aesir.Boss.Policy.Http.missing_action",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.34169819951057434
+      },
+      {
+        "name": "Aesir.Boss.Policy.Http.mixed_errors",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.3411146104335785
+      },
+      {
+        "name": "Aesir.Boss.Policy.Http.schema_mismatch",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.34154200553894043
+      },
+      {
+        "name": "Aesir.Boss.Policy.Http.timeout",
+        "state": "Success",
+        "warnings": 3,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.639712929725647
+      },
+      {
+        "name": "Aesir.Boss.PolicyClient.CancelledAndUnrelatedResponsesIgnored",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.009286101907491684
+      },
+      {
+        "name": "Aesir.Boss.PolicyClient.FallbackRemainsUntilEpisodeEnd",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.020069997757673264
+      },
+      {
+        "name": "Aesir.Boss.PolicyClient.InvalidActionsFallback",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.007987797260284424
+      },
+      {
+        "name": "Aesir.Boss.PolicyClient.MalformedEnvelopeRejected",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.010358698666095734
+      },
+      {
+        "name": "Aesir.Boss.PolicyClient.MissingActionsFallback",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.009189601987600327
+      },
+      {
+        "name": "Aesir.Boss.PolicyClient.MixedFailuresFallback",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.01110370084643364
+      },
+      {
+        "name": "Aesir.Boss.PolicyClient.StateLockedClearsFailures",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.010897301137447357
+      },
+      {
+        "name": "Aesir.Boss.PolicyClient.ValidActionClearsFailures",
+        "state": "Success",
+        "warnings": 0,
+        "errors": 0,
+        "skipped": false,
+        "duration_seconds": 0.011144798249006271
+      }
+    ],
+    "warnings": 32,
+    "errors": 0,
+    "skipped": [],
+    "missing_or_unpassed_http_tests": [],
+    "missing_or_unpassed_tests": [],
+    "passed": true
+  },
+  "fixture_request_counts": {
+    "missing_action": 3,
+    "invalid_action": 3,
+    "mixed_errors": 3,
+    "invalid_json": 3,
+    "schema_mismatch": 3,
+    "http_failure": 3,
+    "disconnect": 3,
+    "timeout": 3
+  },
+  "environment_isolation": {
+    "global_environment_changed": false,
+    "npc_base_url": "http://127.0.0.1:9",
+    "npc_save_id": "disabled-baseline",
+    "npc_bearer_removed": true,
+    "fixture_loopback_only": true
+  },
+  "raw_artifacts": {
+    "summary.json": {
+      "path": "D:\\YYchainsaw\\Unreal-Projects\\AesirWarden\\Saved\\Verification\\BossPolicy\\20261116T020406056848Z\\summary.json",
+      "sha256": "35a1edce5329306ca24d3940863233f07dd35cd86d169125ef4d6c446807da31"
+    },
+    "Build.log": {
+      "path": "D:\\YYchainsaw\\Unreal-Projects\\AesirWarden\\Saved\\Verification\\BossPolicy\\20261116T020406056848Z\\Build.log",
+      "sha256": "8f7208aee7c3fe051a06bf9dd8099d40ce7d3b56a4013ff0e8941e87d958577e"
+    },
+    "Unreal.log": {
+      "path": "D:\\YYchainsaw\\Unreal-Projects\\AesirWarden\\Saved\\Verification\\BossPolicy\\20261116T020406056848Z\\Unreal.log",
+      "sha256": "3ef10bbe1352fe480b16dd0fb994e8bb7d650dbe137bcd43bf0e6c2c9556c23d"
+    },
+    "Automation/index.json": {
+      "path": "D:\\YYchainsaw\\Unreal-Projects\\AesirWarden\\Saved\\Verification\\BossPolicy\\20261116T020406056848Z\\Automation\\index.json",
+      "sha256": "eae4fcf589e69b2acbcc320fd0f8d921991fbf3c64f6091007aa688d5003322c"
+    }
+  },
+  "report_gate_checks": {
+    "passed": 7,
+    "includes_missing_callback_suite": true,
+    "includes_missing_http_suite": true
+  },
+  "scope": {
+    "real_http_transport": true,
+    "real_bt_brain_started": true,
+    "in_memory_sequence_wait_tree": true,
+    "trained_model": false,
+    "main_map_combat": false,
+    "real_damage_or_death": false,
+    "cooked_windows_package": false
+  },
+  "remaining_acceptance": [
+    "Main: fallback Boss continues actual GAS combat and reaches real terminal result",
+    "Request-not-started injection and remaining per-field three-failure protocol cases",
+    "Encounter end, retry and return-to-menu lifecycle wiring (UE #17/#7)",
+    "Frozen deployment model identity/hash and real RL fight (UE #29/#5)",
+    "Windows cooked package fault regression (UE #18)"
+  ],
+  "warnings": "32 HTTP warnings retained: disconnect=29, timeout=3. Existing compiler version/deprecation warnings retained."
+}

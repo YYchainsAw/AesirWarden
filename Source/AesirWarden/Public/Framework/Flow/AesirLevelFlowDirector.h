@@ -49,7 +49,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Aesir|Level Flow")
 	bool SkipOpeningCinematic();
 
-	/** Enter local combat with the registered match objective. */
+	/** Enter local combat with the registered match objective and start companion handoff when configured. */
 	UFUNCTION(BlueprintCallable, Category = "Aesir|Level Flow|Combat")
 	bool BeginBossCombat(AActor* PrimaryHostile);
 
@@ -152,6 +152,11 @@ private:
 	void PlayOpeningSequenceOrHandoff();
 	void CompleteGameplayCameraHandoff();
 	void UnbindOpeningSequence();
+	void HandleCompanionEncounterClosed();
+	void TryBeginCompanionEncounter();
+
+	UFUNCTION()
+	void HandleEncounterBossDeath(AController* InstigatedBy, AActor* DamageCauser);
 
 	UFUNCTION()
 	void HandleOpeningSequenceFinished();
@@ -170,7 +175,9 @@ private:
 	FTimerHandle InitializationTimerHandle;
 	FTimerHandle CameraHandoffTimerHandle;
 	FTimerHandle MenuStreamingTimerHandle;
+	FTimerHandle CompanionHandoffTimer;
 	FTimerHandle RetryStreamingTimerHandle;
+	TWeakObjectPtr<AActor> EncounterBoss;
 	double InitializationStartedAt = 0.0;
 	double GameplayStreamingStartedAt = 0.0;
 	bool bInitialized = false;
