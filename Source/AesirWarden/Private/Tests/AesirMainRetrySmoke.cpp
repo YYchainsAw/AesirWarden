@@ -7,6 +7,7 @@
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "AI/Boss/AesirBossAIController.h"
+#include "AI/Boss/AesirBossPolicyClientComponent.h"
 #include "AI/Boss/AesirBossTelemetryComponent.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "BrainComponent.h"
@@ -29,6 +30,8 @@
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Tags/AesirGameplayTags.h"
 #include "UI/AesirCombatHUDWidget.h"
@@ -66,6 +69,18 @@ private:
 	{
 		return InWorld && InWorld->WorldType == EWorldType::Game &&
 			InWorld->GetOutermost()->GetName() == TEXT("/Game/Main");
+	}
+
+	static bool ExpectsRLPolicy()
+	{
+		FString PolicyOverride;
+		if (!FParse::Value(FCommandLine::Get(), TEXT("AesirBossPolicy="), PolicyOverride))
+		{
+			return false;
+		}
+		PolicyOverride.TrimStartAndEndInline();
+		return PolicyOverride.Equals(TEXT("RL"), ESearchCase::IgnoreCase) ||
+			PolicyOverride.Equals(TEXT("ReinforcementLearning"), ESearchCase::IgnoreCase);
 	}
 
 	static UAbilitySystemComponent* AbilitySystem(AActor* Actor)
@@ -212,6 +227,7 @@ private:
 		auto* BossASC = AbilitySystem(Boss);
 		auto* Telemetry = BossController->GetBossTelemetryComponent();
 		auto* Brain = BossController->GetBrainComponent();
+		const auto* PolicyClient = BossController->GetBossPolicyClientComponent();
 		if (!HasFreshHealth(Player, PlayerASC) || !HasFreshHealth(Boss, BossASC) ||
 			PlayerASC->HasMatchingGameplayTag(CooldownTag) || Player->GetCharacterMovement()->MovementMode == MOVE_None ||
 			HasOldResult(Controller) || Controller->IsCompanionChatOpen() ||
@@ -221,7 +237,8 @@ private:
 		{
 			return Finish(TEXT("Fresh exploration retained combat state, a cooldown, result UI, or locked player controls."));
 		}
-		if (!Telemetry || Telemetry->IsEpisodeActive() || (Brain && Brain->IsRunning()))
+		if (!Telemetry || Telemetry->IsEpisodeActive() || (Brain && Brain->IsRunning()) ||
+			(PolicyClient && PolicyClient->IsRunning()))
 		{
 			return Finish(TEXT("Boss AI or an Episode started before the new encounter."));
 		}
@@ -263,6 +280,7 @@ private:
 		}
 		CurrentBoss = Boss;
 		CurrentBossController = BossController;
+		RlPolicyWaitStartedAt = 0.0;
 		Stage = EStage::BossCombat;
 		return true;
 	}
@@ -274,15 +292,49 @@ private:
 		if (!Telemetry || !Telemetry->IsEpisodeActive()) return true;
 		const FAesirBossEpisodeSummary Summary = Telemetry->GetEpisodeSummary();
 		const auto* Brain = BossController->GetBrainComponent();
-		if (!Brain || !Brain->IsRunning() || Summary.PolicySource != EAesirBossPolicySource::BehaviorTree ||
-			Summary.Result != EAesirBossEpisodeResult::InProgress || Summary.EpisodeId.IsEmpty() ||
-			Episodes.Contains(Summary.EpisodeId) || Mode->GetMatchResult() != EAesirMatchResult::None)
+		const auto* PolicyClient = BossController->GetBossPolicyClientComponent();
+		if (Summary.Result != EAesirBossEpisodeResult::InProgress || Summary.EpisodeId.IsEmpty() ||
+			Mode->GetMatchResult() != EAesirMatchResult::None)
+		{
+			return Finish(TEXT("Encounter did not start a valid active Boss Episode."));
+		}
+		if (ExpectsRLPolicy())
+		{
+			if (!PolicyClient || !PolicyClient->IsRunning() || (Brain && Brain->IsRunning()) ||
+				Summary.PolicySource != EAesirBossPolicySource::ReinforcementLearning)
+			{
+				return Finish(TEXT("Encounter did not start a fresh running RL Boss Episode."));
+			}
+			if (Summary.PolicyIdentifier.IsEmpty() || Summary.PolicyIdentifier == TEXT("bt_baseline_v1"))
+			{
+				const double Now = FPlatformTime::Seconds();
+				if (RlPolicyWaitStartedAt <= 0.0)
+				{
+					RlPolicyWaitStartedAt = Now;
+				}
+				if (Now - RlPolicyWaitStartedAt > 3.0)
+				{
+					return Finish(TEXT("Timed out waiting for a live RL policy response in the retry round."));
+				}
+				return true;
+			}
+		}
+		else if (!Brain || !Brain->IsRunning() || Summary.PolicySource != EAesirBossPolicySource::BehaviorTree)
 		{
 			return Finish(TEXT("Encounter did not start a fresh running Behavior Tree Episode."));
 		}
-		Episodes.Add(Summary.EpisodeId);
-		CurrentEpisode = Summary.EpisodeId;
-		UE_LOG(LogAesirWarden, Display, TEXT("MATCH_RETRY_SMOKE_EPISODE: round=%d episode=%s"), Round, *CurrentEpisode);
+		if (EpisodeRecordedForRound != Round)
+		{
+			if (Episodes.Contains(Summary.EpisodeId))
+			{
+				return Finish(TEXT("Encounter reused an EpisodeId from a previous round."));
+			}
+			EpisodeRecordedForRound = Round;
+			Episodes.Add(Summary.EpisodeId);
+			CurrentEpisode = Summary.EpisodeId;
+			UE_LOG(LogAesirWarden, Display, TEXT("MATCH_RETRY_SMOKE_EPISODE: round=%d episode=%s policy=%s"),
+				Round, *CurrentEpisode, *Summary.PolicyIdentifier);
+		}
 
 		// After Return to Menu, Start must reach a playable fourth encounter.
 		if (Round == 3)
@@ -418,6 +470,7 @@ private:
 		CurrentBossController.Reset();
 		bSkippedOpening = false;
 		ResultEvents = 0;
+		RlPolicyWaitStartedAt = 0.0;
 		EventResult = EAesirMatchResult::None;
 		++Round;
 		Stage = Round == 3 ? EStage::Menu : EStage::Exploration;
@@ -484,11 +537,13 @@ private:
 	FString PendingScreenshot;
 	FVector FirstCampfireSpawn = FVector::ZeroVector;
 	int32 Round = 0;
+	int32 EpisodeRecordedForRound = INDEX_NONE;
 	int32 Defeats = 0;
 	int32 ResultEvents = 0;
 	int32 StaleDelegatesReplayed = 0;
 	int32 RetiredWorldsChecked = 0;
 	int32 LastRetiredRound = INDEX_NONE;
+	double RlPolicyWaitStartedAt = 0.0;
 	bool bRetiredWorldStillBound = false;
 	bool bSkippedOpening = false;
 	EAesirMatchResult EventResult = EAesirMatchResult::None;
