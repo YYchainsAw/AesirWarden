@@ -1,6 +1,17 @@
 # 当前开发计划
 
-目标顺序沿用 2026-10-07 确定的计划：**先完成 BT 的完整游玩流程，再以 RL Boss 为重点，继续完善玩家与 AI 队友，最后整合展示。**
+2026-11-05按年底交付重排：**12月31日前交付可玩Windows版本、真实RL Boss、AI集成演示和技术报告；个人投入每周14小时，约112小时。** 复用当前游戏和AI实现，先验证现有模型与打包链，再收口游戏全流程和RL集成。
+
+| 本期里程碑 | 目标日期 | GitHub入口 |
+| --- | --- | --- |
+| M1：完整游戏与BT Windows基线 | 11/25，11/18内部检查 | [M1](https://github.com/YYchainsAw/AesirWarden/milestone/1) |
+| M2：真实RL Boss集成 | 12/02；11/11动作探针、11/25完整回合 | [M2](https://github.com/YYchainsAw/AesirWarden/milestone/5) · [AI DEP5](https://github.com/YYchainsAw/aesir-ai-service/milestone/9) |
+| M5：Alice首版核心切片 | 12/09，原完整范围继续保留 | [M5](https://github.com/YYchainsAw/AesirWarden/milestone/4) · [实机子项#30](https://github.com/YYchainsAw/AesirWarden/issues/30) |
+| M6：首版包、演示和报告 | 12/28内部交付；12/31外部截止 | [M6](https://github.com/YYchainsAw/AesirWarden/milestone/3) · [交付#31](https://github.com/YYchainsAw/AesirWarden/issues/31) |
+
+预算为M1 28h、M2 20h、M5首版12h、M6 24h及返工28h；总计112h。首周RL探针与游戏准备并行，不等待整个M1关闭。12/09停止新增功能，最后阶段用于目标机器、故障和包内验收。具体分工、12个工作包、每周预算及模型风险见[年底交付评估与任务分配](14_YearEndDeliveryAssessment.md)。
+
+以下M1～M6及部署/语音/记忆等完整目标继续保留；首版切片通过不等于原完整范围全部完成。任务实现和验收状态仍以GitHub为准，不在此维护另一份进行中清单。
 
 任务状态统一查看 [UE 开发视图](https://github.com/users/YYchainsAw/projects/2/views/3)或[两仓总看板](https://github.com/users/YYchainsAw/projects/2/views/2)。任务详情、依赖、负责人和完成情况在 GitHub 维护，本页不另存一份清单。
 
@@ -39,7 +50,7 @@ UE 侧全部由自己开发；自己也负责 Python Boss RL。队友负责 Pyth
 
 同日采纳的[NPC交互与服务演进](../02_Design_Doc/TDD/07_NPCInteractionEvolution.md)以EVO-20261021单列20项，纳入M5与适用的M6检查：先完成请求/旧局失效、真实执行和持久幂等/身份，再接事件治理、追踪与按键外部ASR，随后完善来源记忆/重置同步，最后推进VAD、TTS/打断及按需检索评估。基础语音输入可并行准备，后置语音输出不阻塞M1/M2或M5最小输入闭环；任务状态仍只在看板维护。
 
-2026-10-23两仓基线已在[NPC v0.4交接](../02_Design_Doc/TDD/08_NPCScopedHandoff.md)固定：服务main已有DEP2/3/4的作用域、请求/回执与SQL/Bearer/恢复子集，UE仍用0.3。M5下一段工作应消费既有v0.4契约，先做文本→本地实际动作→回执及旧局/重复/故障验收，再做客户端持久队列与恢复，不重复开发服务已有能力。Boss发行PR #95待合并、正式模型#96仍在研发，M2/M3及第五步不因开发验证包而完成；M1/M2优先级继续保持。
+2026-10-23的历史基线见[NPC v0.4交接](../02_Design_Doc/TDD/08_NPCScopedHandoff.md)；当时UE仍用0.3。后续[文本接入](11_CompanionTextSetup.md)、[战斗/动画](12_CompanionCombatSetup.md)和[回执恢复第一阶段](13_CompanionRecoverySetup.md)已推进v0.4客户端，不能继续把0.3当作当前实现。完整事实/缓存/生产恢复仍未由这些局部结果代替。Boss发行PR #95和正式模型#96分别验收，M2/M3及第五步不因开发验证包存在而完成。
 
 - BT 基础流程不等待 RL 模型或 NPC 服务；PPO 与故障回退在 M2 检查。
 - 玩家技能、数值和队友接入都是已确定的目标；[技能与成长页](../02_Design_Doc/GDD/05_MagicSystem.md)中的具体草案需要另行确认后再实施。

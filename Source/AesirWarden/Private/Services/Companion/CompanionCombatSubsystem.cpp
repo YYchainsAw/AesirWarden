@@ -1,4 +1,5 @@
 #include "Services/Companion/CompanionCombatSubsystem.h"
+#include "Services/Companion/CompanionRecoverySubsystem.h"
 
 #include "AesirWarden.h"
 #include "AI/Companion/AesirCompanionCombatComponent.h"
@@ -124,6 +125,7 @@ struct FDetachedCombatClose : TSharedFromThis<FDetachedCombatClose>
 void UCompanionCombatSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+	Collection.InitializeDependency<UCompanionRecoverySubsystem>();
 	TickerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &UCompanionCombatSubsystem::TickCombat), 0.1f);
 	WorldCleanupHandle = FWorldDelegates::OnWorldCleanup.AddUObject(this, &UCompanionCombatSubsystem::HandleWorldCleanup);
 }
@@ -247,6 +249,13 @@ bool UCompanionCombatSubsystem::SendControl()
 			}
 			bControlUncertain = false;
 			PendingControl.Reset();
+			if (Operation->ExpectedEncounterId.IsEmpty())
+			{
+				if (UCompanionRecoverySubsystem* Recovery = GetGameInstance()->GetSubsystem<UCompanionRecoverySubsystem>())
+				{
+					Recovery->ReleaseEncounter(Operation->Previous);
+				}
+			}
 			Binding = Updated;
 			OnEncounterBindingChanged.Broadcast(Binding);
 			if (Operation->ExpectedEncounterId.IsEmpty())
@@ -397,21 +406,37 @@ bool UCompanionCombatSubsystem::BuildWorldContext(TSharedRef<FJsonObject>& OutWo
 	return true;
 }
 
-void UCompanionCombatSubsystem::SendCombatMessage(const FString& Text)
+bool UCompanionCombatSubsystem::SendCombatMessage(const FString& Text)
 {
 	const FString Trimmed = Text.TrimStartAndEnd();
+	auto Reject = [this, &Trimmed](const TCHAR* Reason, const TCHAR* Message)
+	{
+		// This boundary is logged before broadcasting UI callbacks. Never include
+		// message text, credentials or an upstream response body in diagnostics.
+		UE_LOG(LogAesirWarden, Display, TEXT("Companion combat submit rejected: origin=player_command reason=%s chars=%d lease=%d beginning=%d ending=%d"),
+			Reason, Trimmed.Len(), bHasLease, bBeginning, bEnding);
+		ReportFailure(Message);
+		return false;
+	};
 	if (!bHasLease || bEnding || Trimmed.IsEmpty() || Trimmed.Len() > 500)
 	{
-		ReportFailure(TEXT("当前无法发送战斗指令；需要活动遭遇及 1 到 500 个字符。")); return;
+		const TCHAR* Reason = !bHasLease ? TEXT("NO_ACTIVE_ENCOUNTER") : (bEnding ? TEXT("ENCOUNTER_ENDING") :
+			(Trimmed.IsEmpty() ? TEXT("EMPTY_MESSAGE") : TEXT("MESSAGE_TOO_LONG")));
+		return Reject(Reason, TEXT("当前无法发送战斗指令；需要活动遭遇及 1 到 500 个字符。"));
 	}
-	if (UncertainStep.IsValid()) { ReportFailure(TEXT("上一条战斗请求结果未确认，请重试原请求或取消。")); return; }
-	if (PendingSteps.Num() >= MaxQueuedSteps) { ReportFailure(TEXT("战斗指令队列已满，请等待当前请求完成。")); return; }
+	if (UncertainStep.IsValid()) { return Reject(TEXT("REQUEST_UNCERTAIN"), TEXT("上一条战斗请求结果未确认，请重试原请求或取消。")); }
+	if (PendingSteps.Num() >= MaxQueuedSteps) { return Reject(TEXT("QUEUE_FULL"), TEXT("战斗指令队列已满，请等待当前请求完成。")); }
 	auto Step = MakeShared<FStep>();
 	Step->RequestId = NewCombatId();
 	Step->Text = Trimmed;
 	Step->bPlayerCommand = true;
 	PendingSteps.Add(Step);
+	UE_LOG(LogAesirWarden, Display, TEXT("Companion combat submit queued: request=%s origin=player_command chars=%d queued=%d beginning=%d"),
+		*Step->RequestId, Trimmed.Len(), PendingSteps.Num(), bBeginning);
 	PumpSteps();
+	// Preserve the draft if pumping synchronously rejected the scene before any
+	// transport. A transport failure keeps its existing uncertain retry identity.
+	return !Step->bRejectedBeforeTransport;
 }
 
 void UCompanionCombatSubsystem::PumpSteps()
@@ -431,6 +456,9 @@ void UCompanionCombatSubsystem::SendStep(const TSharedPtr<FStep>& Step)
 		auto World = MakeShared<FJsonObject>();
 		if (!BuildWorldContext(World, Step->SnapshotId))
 		{
+			Step->bRejectedBeforeTransport = true;
+			UE_LOG(LogAesirWarden, Display, TEXT("Companion combat request rejected: request=%s origin=%s reason=CONTEXT_UNAVAILABLE"),
+				*Step->RequestId, Step->bPlayerCommand ? TEXT("player_command") : TEXT("heartbeat"));
 			ReportFailure(TEXT("无法读取当前战斗场景，指令没有发送。")); CompleteStep(Step); return;
 		}
 		Step->WorldContext = World;
@@ -442,6 +470,9 @@ void UCompanionCombatSubsystem::SendStep(const TSharedPtr<FStep>& Step)
 	if (Step->Generation != ContextGeneration || Now - Step->FirstSentAt >= RequestBudgetSeconds ||
 		Now - Step->CapturedAt >= RequestBudgetSeconds || !SameLease(Step->Binding, Binding))
 	{
+		Step->bRejectedBeforeTransport = true;
+		UE_LOG(LogAesirWarden, Display, TEXT("Companion combat request rejected: request=%s origin=%s reason=STALE_REQUEST"),
+			*Step->RequestId, Step->bPlayerCommand ? TEXT("player_command") : TEXT("heartbeat"));
 		ReportFailure(TEXT("战斗请求已过期，旧请求不会重新执行。")); CompleteStep(Step); return;
 	}
 	auto Body = CompanionScoped::BuildScopedBody(Step->Binding, Step->RequestId);
@@ -508,16 +539,17 @@ void UCompanionCombatSubsystem::SendStep(const TSharedPtr<FStep>& Step)
 				}
 			}
 			if (Generation != SessionGeneration || Step->Generation != ContextGeneration || !bHasLease) { return; }
-			UE_LOG(LogAesirWarden, Display, TEXT("Companion combat response: request=%s encounter=%s directive=%s elapsed_ms=%.1f"),
+			UE_LOG(LogAesirWarden, Display, TEXT("Companion combat response: request=%s encounter=%s directive=%s elapsed_ms=%.1f origin=%s"),
 				*Step->RequestId, *Binding.EncounterId, bHasDirective ? *Directive.DirectiveId : TEXT("none"),
-				(ReceivedAt - Step->FirstSentAt) * 1000.0);
+				(ReceivedAt - Step->FirstSentAt) * 1000.0, Step->bPlayerCommand ? TEXT("player_command") : TEXT("heartbeat"));
 			if (Step->bPlayerCommand) { OnReplyReceived.Broadcast(Reply); }
 			if (Generation != SessionGeneration || Step->Generation != ContextGeneration || !bHasLease) { return; }
 			CompleteStep(Step);
 			PumpReceipts();
 		});
-	UE_LOG(LogAesirWarden, Display, TEXT("Companion combat request: request=%s encounter=%s snapshot=%s"),
-		*Step->RequestId, *Binding.EncounterId, *Step->SnapshotId);
+	UE_LOG(LogAesirWarden, Display, TEXT("Companion combat request: request=%s encounter=%s snapshot=%s origin=%s chars=%d"),
+		*Step->RequestId, *Binding.EncounterId, *Step->SnapshotId,
+		Step->bPlayerCommand ? TEXT("player_command") : TEXT("heartbeat"), Step->Text.Len());
 	if (!StepRequest->ProcessRequest())
 	{
 		StepRequest.Reset(); ActiveStep.Reset(); UncertainStep = Step;
@@ -605,6 +637,10 @@ bool UCompanionCombatSubsystem::StageExecution(const CompanionCombat::FDirective
 	State->LastResult = Result;
 	State->bHasResult = true;
 	PendingReceipts.Add(Pending);
+	if (UCompanionRecoverySubsystem* Recovery = GetGameInstance()->GetSubsystem<UCompanionRecoverySubsystem>())
+	{
+		Recovery->CaptureExecution(Pending->Binding, ServiceBaseUrl, Pending->Receipt, Pending->HttpRequestId);
+	}
 	UE_LOG(LogAesirWarden, Display, TEXT("Companion combat receipt queued: request=%s directive=%s encounter=%s result=%s sequence=%lld reason=%s"),
 		*Directive.RequestId, *Directive.DirectiveId, *Directive.Binding.EncounterId, CompanionCombat::ReceiptResultName(Result),
 		Pending->Receipt.Sequence, *Reason);
@@ -646,6 +682,11 @@ void UCompanionCombatSubsystem::PumpReceipts()
 			}
 			UE_LOG(LogAesirWarden, Display, TEXT("Companion combat receipt acknowledged: directive=%s result=%s sequence=%lld"),
 				*Pending->Receipt.DirectiveId, CompanionCombat::ReceiptResultName(Pending->Receipt.Result), Pending->Receipt.Sequence);
+			if (UCompanionRecoverySubsystem* Recovery = GetGameInstance()->GetSubsystem<UCompanionRecoverySubsystem>())
+			{
+				Recovery->ConfirmExecution(Pending->Binding, ServiceBaseUrl, Pending->Receipt);
+			}
+			if (Generation != SessionGeneration || PendingReceipts.IsEmpty() || PendingReceipts[0] != Pending) { return; }
 			PendingReceipts.RemoveAt(0);
 			PumpReceipts();
 			if (bEnding) { CompleteEndWhenReady(); }
@@ -707,6 +748,13 @@ void UCompanionCombatSubsystem::CompleteEndWhenReady()
 void UCompanionCombatSubsystem::CloseLocal()
 {
 	const bool bWasActive = bHasLease;
+	if (bWasActive)
+	{
+		if (UCompanionRecoverySubsystem* Recovery = GetGameInstance()->GetSubsystem<UCompanionRecoverySubsystem>())
+		{
+			Recovery->ReleaseEncounter(Binding);
+		}
+	}
 	++SessionGeneration;
 	++ContextGeneration;
 	for (FHttpRequestPtr* Request : {&ControlRequest, &StepRequest, &ReceiptRequest})

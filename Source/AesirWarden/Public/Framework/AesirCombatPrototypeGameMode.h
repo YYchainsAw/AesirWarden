@@ -15,6 +15,10 @@ enum class EAesirMatchResult : uint8
 	Defeat
 };
 
+DECLARE_MULTICAST_DELEGATE_OneParam(FAesirMatchFinished, EAesirMatchResult);
+
+class UAesirHealthComponent;
+
 UCLASS(abstract)
 class AAesirCombatPrototypeGameMode : public AGameModeBase
 {
@@ -27,6 +31,23 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Aesir|Match")
 	EAesirMatchResult GetMatchResult() const { return MatchResult; }
+
+	/** Explicitly select the single objective; ordinary enemy deaths are irrelevant. */
+	UFUNCTION(BlueprintCallable, Category="Aesir|Match")
+	bool RegisterMatchBoss(AActor* Boss);
+	UFUNCTION(BlueprintCallable, Category="Aesir|Match")
+	bool UnregisterMatchBoss(AActor* Boss);
+	UFUNCTION(BlueprintPure, Category="Aesir|Match")
+	AActor* GetMatchBoss() const { return MatchBoss.Get(); }
+	bool IsMatchPlayer(const AActor* Actor) const { return Actor && MatchPlayer.Get() == Actor; }
+	bool RegisterMatchPlayer(APawn* Player);
+	UFUNCTION(BlueprintCallable, Category="Aesir|Match")
+	bool RequestRetryMatch();
+	UFUNCTION(BlueprintCallable, Category="Aesir|Match")
+	bool RequestReturnToMenu();
+	UFUNCTION(BlueprintCallable, Category="Aesir|Match")
+	bool RequestQuitMatch();
+	FAesirMatchFinished OnMatchFinished;
 	
 protected:
 	virtual void BeginPlay() override;
@@ -48,11 +69,25 @@ protected:
 	void OnCombatEnded(EAesirMatchResult Result);
 	
 private:
+	void QueueMatchResult(bool bPlayerDied);
+	void ResolvePendingMatchResult();
+	void StopMatchCombat();
+	bool RequestReload(bool bRetry);
+	void DiscoverTaggedBoss();
+	void ClearMatchBindings();
+	TWeakObjectPtr<AActor> MatchBoss;
+	TWeakObjectPtr<UAesirHealthComponent> BossHealth;
+	TWeakObjectPtr<APawn> MatchPlayer;
+	TWeakObjectPtr<UAesirHealthComponent> PlayerHealth;
+	FTimerHandle ResultResolutionTimer;
+	uint64 PendingResultFrame = 0;
+	bool bPendingPlayerDeath = false;
+	bool bPendingBossDeath = false;
+	bool bResultResolutionQueued = false;
+	bool bTravelRequested = false;
 	void MonitorCompanionEncounter();
-	TMap<TWeakObjectPtr<AActor>, float> LastEnemyHealth;
-	TWeakObjectPtr<AActor> PendingEncounterBoss;
 	FTimerHandle CompanionEncounterTimer;
-	float LastPlayerHealth = 0.0f;
+	float LastBossHealth = 0.0f;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly,
 	Category="Aesir|Match",

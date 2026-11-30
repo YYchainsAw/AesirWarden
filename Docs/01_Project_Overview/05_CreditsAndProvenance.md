@@ -31,4 +31,6 @@ Epic 派生资产保存在 `/Game/CustomAssets/Campfire/`，原始样例包保�
 
 ## 玩法与美术参考
 
+2026-11-05恢复核查补充：Alice动画原记录中的`AesirCombatPrototype`来源工程已不在当前磁盘，Main/Sparrow等必须从现有完整Content私有快照恢复；不能把历史来源路径当成可用备份。Kenney的CC0 License.txt和SourceHanSerif的OTF/OFL原件仍存在；Emberhold记录中的原ZIP及解压LICENSE原件当前未找到，保留其现有来源说明，不宣称原许可文件已备份。具体工作副本、快照和许可缺口见[工程基线与恢复](../05_Development_Guide/15_ProjectBaselineRecovery.md)。
+
 目前没有整理完成的具体作品清单。新增参考时记录作品及链接、参考点、采用的设计原则和本人改动；素材来源继续登记在上表，避免重复维护。

@@ -78,6 +78,7 @@ void AAesirCompanionAIController::OnPossess(APawn* InPawn)
 		{
 			Chat->OnDirectiveReceived.AddUniqueDynamic(this, &AAesirCompanionAIController::HandleAgentDirective);
 			Chat->OnConversationReset.AddUniqueDynamic(this, &AAesirCompanionAIController::HandleConversationReset);
+			Chat->OnCombatHandoffStarted.AddUniqueDynamic(this, &AAesirCompanionAIController::HandleConversationReset);
 		}
 	}
 	StartDefaultBehavior();
@@ -373,6 +374,7 @@ void AAesirCompanionAIController::ReleaseBindings()
 		{
 			Chat->OnDirectiveReceived.RemoveDynamic(this, &AAesirCompanionAIController::HandleAgentDirective);
 			Chat->OnConversationReset.RemoveDynamic(this, &AAesirCompanionAIController::HandleConversationReset);
+			Chat->OnCombatHandoffStarted.RemoveDynamic(this, &AAesirCompanionAIController::HandleConversationReset);
 		}
 	}
 	if (AAesirLevelFlowDirector* Flow = LevelFlowDirector.Get())

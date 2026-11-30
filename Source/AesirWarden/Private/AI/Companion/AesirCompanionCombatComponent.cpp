@@ -14,6 +14,7 @@
 #include "Combat/AesirCombatComponent.h"
 #include "Combat/AesirCombatStateComponent.h"
 #include "Combat/AesirHealthComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Framework/AesirCombatPrototypeGameMode.h"
@@ -84,13 +85,21 @@ TMap<FString, FString> UAesirCompanionCombatComponent::GetAbilityStates() const
 	TMap<FString, FString> States;
 	const UAbilitySystemComponent* ASC = GetASC();
 	const UAesirHealthComponent* Health = GetOwner()->FindComponentByClass<UAesirHealthComponent>();
+	const AAesirCompanionCharacter* Companion = Cast<AAesirCompanionCharacter>(GetOwner());
+	const USkeletalMeshComponent* Mesh = Companion ? Companion->GetMesh() : nullptr;
+	const bool bHeadlessFixture = Companion && Companion->GetClass() == AAesirCompanionCharacter::StaticClass() &&
+		Mesh && !Mesh->GetSkeletalMeshAsset() && !Mesh->GetAnimInstance();
 	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	for (const auto& Pair : GetAbilityActionCatalog())
 	{
 		const UAesirCompanionCombatAbility* Ability = GetAbility(Pair.Key);
 		const double* ReadyAt = Cooldowns.Find(Pair.Key);
 		FString State = TEXT("ready");
-		if (!ASC || !Health || Health->IsDead() || !AbilityHandles.Contains(Pair.Key)) { State = TEXT("unavailable"); }
+		UAnimMontage* Montage = nullptr;
+		float PlayRate = 1.0f;
+		const bool bAnimationReady = bHeadlessFixture || (Companion && Mesh && Mesh->GetAnimInstance() &&
+			Companion->GetCombatAnimation(Pair.Key, Montage, PlayRate));
+		if (!ASC || !Health || Health->IsDead() || !AbilityHandles.Contains(Pair.Key) || !bAnimationReady) { State = TEXT("unavailable"); }
 		else if (ReadyAt && Now < *ReadyAt) { State = TEXT("cooldown"); }
 		else if (PendingDirective.IsSet() || ASC->GetNumericAttribute(UAesirCompanionAttributeSet::GetResourceAttribute()) < Ability->GetResourceCost()) { State = TEXT("blocked"); }
 		States.Add(Pair.Key, State);

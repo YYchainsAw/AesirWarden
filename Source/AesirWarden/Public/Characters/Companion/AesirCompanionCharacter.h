@@ -11,6 +11,7 @@ class UAesirCompanionAttributeSet;
 class UAesirCompanionCombatComponent;
 class UAesirHealthComponent;
 class UAbilitySystemComponent;
+class UAnimMontage;
 struct FOnAttributeChangeData;
 
 UCLASS()
@@ -22,6 +23,7 @@ public:
 	AAesirCompanionCharacter();
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	UAesirCompanionCombatComponent* GetCompanionCombatComponent() const { return CompanionCombat; }
+	bool GetCombatAnimation(const FString& AbilityId, UAnimMontage*& OutMontage, float& OutPlayRate) const;
 
 	UFUNCTION(BlueprintPure, Category = "Aesir|Companion")
 	FName GetCompanionId() const
@@ -35,6 +37,15 @@ protected:
 	Category = "Aesir|Companion",
 	meta = (AllowPrivateAccess = "true"))
 	FName CompanionId = TEXT("companion.alice");
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aesir|Companion|Combat Animation")
+	TObjectPtr<UAnimMontage> BasicAttackMontage;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aesir|Companion|Combat Animation")
+	TObjectPtr<UAnimMontage> ExplosionMontage;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aesir|Companion|Combat Animation", meta = (ClampMin = "0.1"))
+	float BasicAttackPlayRate = 1.0f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aesir|Companion|Combat Animation", meta = (ClampMin = "0.1"))
+	float ExplosionPlayRate = 1.0f;
 public:	
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
 

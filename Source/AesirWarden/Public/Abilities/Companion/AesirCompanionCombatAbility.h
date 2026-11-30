@@ -7,6 +7,10 @@
 #include "AesirCompanionCombatAbility.generated.h"
 
 class UAesirCompanionCombatComponent;
+class AAesirCompanionCharacter;
+class UAnimInstance;
+class UAnimMontage;
+struct FBranchingPointNotifyPayload;
 
 /** Shared GAS attack implementation. The component owns the captured target and directive lease. */
 UCLASS(Abstract)
@@ -37,10 +41,37 @@ protected:
 	float Damage = 12.0f;
 
 private:
+	friend class FCompanionCombatAnimationTest;
+	bool PrepareAnimation(AAesirCompanionCharacter* Companion);
+	bool PlayCapturedAnimation();
+	void ReleaseAnimation();
 	void ApplyAttack();
+	void HandleAnimationTimeout();
+	UFUNCTION()
+	void HandleMontageStarted(UAnimMontage* Montage);
+	UFUNCTION()
+	void HandleMontageNotifyBegin(FName NotifyName, const FBranchingPointNotifyPayload& Payload);
+	void HandleMontageBlendingOut(UAnimMontage* Montage, bool bInterrupted, int32 ExpectedInstanceId);
+	void HandleMontageEnded(UAnimMontage* Montage, bool bInterrupted, int32 ExpectedInstanceId);
 	TWeakObjectPtr<UAesirCompanionCombatComponent> Executor;
+	TWeakObjectPtr<UAnimInstance> ActiveAnimInstance;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> ActiveMontage;
 	FTimerHandle WindupTimer;
+	FTimerHandle AnimationWatchdog;
+	FString CapturedDirectiveId;
+	int32 ActiveMontageInstanceId = INDEX_NONE;
+	float ActivePlayRate = 1.0f;
 	bool bDamageExecuted = false;
+	bool bHitNotifyConsumed = false;
+	bool bUsingHeadlessTimer = false;
+	bool bEndingAbility = false;
+	bool bApplyingHit = false;
+	bool bStartingAnimation = false;
+	int32 MontageStartEvents = 0;
+	bool bDeferredEnd = false;
+	bool bDeferredCancelled = false;
+	bool bDeferredReplicateEnd = false;
 	FString FailureReason;
 };
 

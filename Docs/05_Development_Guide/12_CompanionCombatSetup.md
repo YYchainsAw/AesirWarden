@@ -8,18 +8,18 @@ Alice 新增原生 ASC、战斗资源属性及两项真实 GAS 能力。默认�
 
 | 指令 | 服务能力 / 正式 action_type | 当前执行参数 |
 | --- | --- | --- |
-| `艾莉，普攻` / `EIRIN basic attack` | `ability.alice.basic_attack` / `basic_attack` | 伤害 12，距离 3 米，冷却 0.5 秒，前摇 0.15 秒，无资源消耗 |
-| `艾莉，爆破` / `EIRIN burst` | `ability.alice.explosion` / `burst` | 伤害 35，距离 12 米，冷却 4 秒，前摇 0.35 秒，消耗 20 / 100 资源 |
+| `艾莉，普攻` / `EIRIN basic attack` | `ability.alice.basic_attack` / `basic_attack` | 伤害 12，距离 3 米，冷却 0.5 秒，Montage 命中通知触发伤害，无资源消耗 |
+| `艾莉，爆破` / `EIRIN burst` | `ability.alice.explosion` / `burst` | 伤害 35，距离 12 米，冷却 4 秒，Montage 命中通知触发伤害，消耗 20 / 100 资源 |
 
-两项能力都通过现有 `AesirDamageExecutionCalculation` 对当前敌人施加 GameplayEffect，实际伤害仍受目标状态影响。爆破当前为单目标技能；尚未制作 Alice 攻击 Montage、爆炸特效或范围伤害。普攻超距时会尝试自动接近，爆破仍要求目标已经位于射程内。BT 战斗分支在接近和施放期间保持活动，不暂停自己的树；原生直接执行的兼容路径仍暂时暂停默认 AI 后恢复。视线阻挡、无敌、冷却、资源不足或不可打断时拒绝，不能把回复文字当作执行成功。
+两项能力都通过现有 `AesirDamageExecutionCalculation` 对当前敌人施加 GameplayEffect，实际伤害仍受目标状态影响。Alice 的普攻和爆破现已增加 Montage 播放与命中通知代码，资产生成及验证进度见下方动画接入记录。爆破当前为单目标技能，尚无爆炸特效或范围伤害。普攻超距时会尝试自动接近，爆破仍要求目标已经位于射程内。BT 战斗分支在接近、施放和收招期间保持活动，不暂停自己的树；原生直接执行的兼容路径仍暂时暂停默认 AI 后恢复。视线阻挡、无敌、冷却、资源不足或不可打断时拒绝，不能把回复文字当作执行成功。
 
-服务只接收/发送 `accepted`、`executed`、`rejected`、`expired`、`cancelled` 五种回执结果。启动与命中是日志阶段，不是额外的协议结果。`accepted` 表示接收；只有真实 GAS 扣血后才报告 `executed`。致死伤害同步触发遭遇结束时，已发生的伤害仍记为 `executed`。
+服务只接收/发送 `accepted`、`executed`、`rejected`、`expired`、`cancelled` 五种回执结果。启动与命中是日志阶段，不是额外的协议结果。`accepted` 表示接收；正常动画播放时，真实 GAS 扣血后继续等待收招结束再报告 `executed`。致死伤害同步触发遭遇结束或命中后被中断时，已发生的伤害仍记为 `executed`。
 
 ## 关卡和现有聊天窗口
 
-`LevelFlowDirector.BeginBossCombat(PrimaryHostile)` 使用当前聊天子系统已经绑定的存档/run 开始遭遇，通过 `/v1/scoped/encounters/control` 执行 CAS。它不会创建第二个 run 或替换 NPC epoch。开始菜单与开场阶段不会开启遭遇。
+`LevelFlowDirector.BeginBossCombat(PrimaryHostile)` 先进入本地 BossCombat，再使用聊天子系统已绑定的存档和 run，通过 `/v1/scoped/encounters/control` 开启同伴遭遇。绑定未就绪时定时重试，同伴服务不可用时本地战斗继续。开始菜单与开场阶段不会开启遭遇。
 
-原型 GameMode 每 0.2 秒检查实际伤害：探索阶段敌人血量下降，或玩家受伤且附近 23 米内有存活敌人时，尝试开始遭遇。服务绑定尚未就绪时保留目标重试。也可由关卡触发器显式调用 `BeginBossCombat`，传入存活的 `AesirEnemyCharacter`。敌人死亡或调用 `EndBossCombat` 后结束遭遇；终局进入 Results。
+原型 GameMode 每 0.2 秒检查已登记目标 Boss 的血量，探索阶段目标受到伤害时尝试开始遭遇。关卡入口也可调用 `BeginBossCombat`，传入存活的目标。GameMode 汇总目标和玩家死亡事件，发布结果后进入 Results 并结束同伴遭遇。[目标登记与结果页](17_MatchResultSetup.md)
 
 战斗阶段继续使用现有聊天快捷键/窗口。聊天子系统暂停探索心跳，将输入和“重试/取消”交给战斗子系统。遭遇关闭后恢复原 run 的探索链；关闭未确认时退役旧绑定。换存档、切图、角色失效、凭据变化或服务拒绝绑定时立即停止本地执行。旧敌人的死亡监听会在遭遇关闭时移除。
 
@@ -96,7 +96,7 @@ cd /www/wwwroot/aesir-ai-service
 
 ### 后续集中手测
 
-重新打开 UE、启动 Main，按原开始菜单进入探索。接近敌人并产生一次实际伤害，等待 `Companion encounter bound`。让 Alice 位于普攻射程外、附近有可导航路线，发送一次 `EIRIN basic attack`，观察同一 request/directive 的 `approach started` → `approach reached` → `GAS started` → `GAS hit damage=12` → `executed` 回执。再集中验证爆破、立即重复爆破、治疗/护盾拒绝，以及敌人死亡后回到探索。动画和特效尚未接入，应以血量、资源、日志与回执取证。
+重新打开 UE、启动 Main，按原开始菜单进入探索。接近敌人并产生一次实际伤害，等待 `Companion encounter bound`。让 Alice 位于普攻射程外、附近有可导航路线，发送一次 `EIRIN basic attack`，观察同一 request/directive 的 `approach started` → `approach reached` → `GAS started` → `montage started` → `montage hit notify` → `GAS hit damage=12` → 收招结束后的 `executed` 回执。再集中验证爆破、立即重复爆破、治疗/护盾拒绝，以及敌人死亡后回到探索。动画动作与伤害时点一并观察；特效尚未接入，仍需以血量、资源、日志与回执取证。
 
 除上节已确认的 Main 爆破与距离拒绝外，普攻实际命中、导航接近、动画表现、录屏、打包、Bearer、地图切换/死亡故障注入及 #21 持久恢复仍按后续环境集中验收。本轮没有要求用户逐项执行这些测试。
 
@@ -150,7 +150,74 @@ Companion combat receipt acknowledged ... result=executed
 
 额外重跑生成脚本确认 `changed=false`，六个相关资产字节不变；幂等与只读联合校验命令行退出 0，日志 `Saved/Companion/CompanionBTIdempotency.log`。本轮使用 memory/mock 隔离服务，未修改或重启线上 Python，也未调用真实 LLM。
 
-这些测试运行于隔离世界，未访问线上玩家存档。Main 地图内 BT 调试、真实 NavMesh 接近与完整战斗仍待集中复验；动画和特效仍未接入，不据此关闭 #20。
+这些测试运行于隔离世界，未访问线上玩家存档。Main 地图内 BT 调试、真实 NavMesh 接近与完整战斗仍待集中复验；上述 BT 验证完成时尚未接入动画或特效，不据此关闭 #20。后续动画工作记录如下。
+
+### Alice 战斗动画接入（2026-10-29）
+
+本轮选择从本机完整 Sparrow 素材恢复动画，来源工程为 `D:\YYchainsaw\Unreal-Projects\AesirCombatPrototype`。恢复前会逐骨比较骨骼名称、父子关系及参考姿态，匹配当前 Alice 的 Sparrow 骨骼后，才复制以下两个片段；不需要重定向玩家动画。
+
+| 动作 | Sparrow 片段 | 项目 Montage | Alice 默认属性 |
+| --- | --- | --- | --- |
+| 普攻 | `Primary_Fire_Med`（1 秒，命中点 0.32 秒） | `AM_Alice_BasicAttack` | `BasicAttackMontage` |
+| 爆破 | `Q_Ability`（1.7 秒，命中点 0.765 秒） | `AM_Alice_Explosion` | `ExplosionMontage` |
+
+Montage 位于 `/Game/Aesir/Animations/Companions/Alice/Montages/`，默认播放速率为 1。现有 `ABP_Alice` 已有连接到输出姿态的 `DefaultSlot`，继续保留原移动图。两个恢复片段位于本机忽略的 `Content/ThirdParty/Epic/ParagonSparrow/Characters/Heroes/Sparrow/Animations/`，不会随公共仓库提交；新检出工程仍需先补齐对应授权素材。
+
+每个 Montage 只配置一个 `CompanionCombatHit` 分支点通知。运行时核对通知名称、捕获的 Montage 实例 ID、Montage 资产和 SkeletalMeshComponent，再施加一次真实 GAS 伤害；重复或旧实例的通知不能重复扣血。原片段自带的通知会从恢复副本中清除，避免重复发射或触发来源工程的声音。存在来源释放标记时采用该标记时点，否则使用初始比例选点；最终动作与命中帧仍需 Main 画面复验。
+
+能力在前摇和收招期间都保持忙碌，BT 等待终态后继续。命中前取消或动画中断，不造成伤害；命中后中断保留已发生的伤害并报告 `executed`。自然播完却未收到有效命中通知时返回 `ANIMATION_HIT_NOTIFY_MISSING`；超时仅终止能力，不补造伤害。真实 Alice 缺少 mesh、AnimInstance 或 Montage 时明确拒绝，不使用旧定时器执行不可见攻击。0.15 / 0.35 秒前摇计时仅保留给无视觉资产的原生隔离测试夹具。
+
+先完整构建 Editor，再通过 UE Python commandlet 运行 `Scripts/Editor/setup_companion_combat_animation.py`。需要恢复片段时设置：
+
+```powershell
+$env:AESIR_SPARROW_SOURCE_PROJECT = 'D:\YYchainsaw\Unreal-Projects\AesirCombatPrototype'
+```
+
+生成脚本在 `Saved/Companion/CompanionAnimation/BeforeSetup/` 备份将修改的包，并检查来源片段、来源/目标 Skeleton、原 AnimBP 和已有移动资产的哈希不变。`Scripts/Editor/verify_companion_combat_animation.py` 在新进程只读重载，检查已保存 Montage、命中通知、真实 Alice Blueprint 默认引用及受保护文件哈希；它不启动 PIE 或保存资产。生成和只读报告分别为 `Saved/Companion/CompanionAnimation/asset_setup.json`、`asset_verification.json`。
+
+本轮验证状态（2026-10-29）：Editor Win64 Development 构建、资产生成与新进程只读重载均通过。`Aesir.Companion.Combat.Animation` **11 项通过，0 失败**；队友/菜单联合回归 **66 项通过，0 失败、0 未运行**，其中两项 HTTP 合同测试实际连接隔离回环服务，并未跳过。专项使用真实 Alice mesh、AnimBP 和 Montage 驱动动画更新及通知派发，检查普攻/爆破伤害、收招等待、命中前取消、命中后中断、错误实例通知、缺少动画或通知、伤害回调中取消，以及启动回调中取消并保留同素材的新实例。报告分别为 `Saved/Companion/CompanionAnimationRegression/index.json`、`Saved/Companion/CompanionAnimationFullRegression/index.json`，构建日志为 `Saved/Companion/CompanionAnimationBuildFinal.log`。
+
+联合回归包含 38 项带警告的通过项，警告为隔离敌人未配置武器追踪网格及既有 GameplayCue 搜索路径提示；没有新增动画错误。重复执行生成脚本返回 `valid=true, changed=false`，已有资产字节未改变。原 AnimBP、Skeleton、移动资产和来源素材哈希保持不变。命中点目前按动画时长比例选取，尚未据此声明 Main 画面中的动作节奏与命中帧已经人工验收。
+
+完成自动化后，Main 集中复验以下一组场景即可：
+
+1. 正常进入战斗，射程外发送一次普攻，观察接近、转向、拉弓动作和命中帧扣血 12；收招后 BT 继续默认行为。
+2. 发送爆破，观察独立施法动作、命中时扣血 35、资源减少 20，并检查同一 directive 的 `executed` 回执得到确认。
+3. 在动作期间重试同一请求，确认没有动作重启、重复扣血或重复消耗；立即再次爆破仍受冷却/忙碌检查约束。
+4. 检查攻击结束后原待机/跑步恢复，并在敌人死亡、遭遇结束或 Stop PIE 后确认没有迟到伤害及遗留忙碌状态。
+
+这组复验仍不包含爆炸特效、范围伤害、打包与 #21 持久恢复，不据动画自动化结果关闭 #20。
+
+### 聊天发送链路排查（2026-10-29）
+
+此前运行日志只有 `combat response ... directive=none`，不能据此认定玩家没有点击发送。14:33 这轮服务端元数据确认收到的是无文本心跳，原因码 `INTERRUPT_FORBIDDEN:ui_popup`；该判断只阻止自主行为，明确文字指令不受它限制。客户端存在两个可使文字消失的路径：战斗交接广播完整会话重置、清空未发送草稿；窗口在本地请求受理前清空输入，拒绝路径也无法保留该文本。这些是代码确认的风险，尚不能倒推为该轮用户操作的唯一原因。
+
+当前修复将同一 save/run 的入战切换通知与完整会话重置分开：窗口保留草稿和聊天记录，AI 和玩家控制器继续处理原有交接清理；真正取消、换存档或会话失效仍完整重置。按钮和 Enter 统一提交，输入仅在请求成功进入本地队列后清空；本地拒绝保留输入并显示原有错误。成功入队不等于服务返回 directive，更不等于 BT 执行完成。不会把已经发送的探索请求自动重发成新的战斗操作。
+
+新日志只记录来源、字符数、状态和请求 ID，不记录玩家正文、凭据或上游响应正文。按以下链路排查：
+
+```text
+Companion chat submit: origin=button|enter chars=... combat=...
+Companion chat send routed: mode=combat
+Companion combat submit queued: request=... origin=player_command
+Companion combat request: request=... origin=player_command chars=...
+Companion combat response: request=... directive=... origin=player_command
+Companion BT task entered: directive=...
+```
+
+本地拒绝会记录 `chat send rejected`、`chat submit rejected` 或 `combat submit rejected` 及固定原因码；后台请求明确标为 `origin=heartbeat`。队列立即发现当前场景不可用时也返回未受理、保留草稿；传输开始后的不确定失败仍按原逻辑请求重试，不另造 ID。失效守卫内不再次广播发送错误，避免重置监听器递归发送。
+
+验证结果：Editor Win64 Development 构建通过（`Saved/Companion/ChatInputFixBuildFinal.log`）。新增 `Aesir.Companion.ChatInput` 8 项测试全部通过，包含真实窗口按钮/文本提交事件、实际 `BeginCombatHandoff`、会话重置、无存档/不确定请求/失效守卫/同步场景拒绝、接受后清空以及空输入不重复入队。队友和菜单联合回归共 **74 项通过，0 失败、0 未运行**，两项 HTTP 合同测试实际连接专用回环 mock 服务；报告为 `Saved/Companion/ChatInputFixFullRegression/index.json`。其中 41 项带警告通过，类别为原生敌人无武器追踪网格、既有 GameplayCue 配置以及两项测试故意触发的拒绝提示。没有用线上存档或真实模型调用完成这些测试。
+
+只读加载实际 `BP_AesirPlayerController`，确认 `CompanionChatWidgetClass` 未另配蓝图，运行时使用本次修复的原生回退窗口；Controller 资产字节未修改。证据为 `Saved/Companion/ChatInputFix/widget_defaults.json`。本轮仍未据隔离回归声明 Main 中手动普攻的完整执行已经验收。
+
+### Main 普攻、BT 与动画通知实测（2026-10-29）
+
+用户修复后重新进入 Main，在入战前输入 5 字符草稿。北京时间 15:16:24.662 的 `chat draft preserved` 确认草稿在交接时保留；15:16:25.530 通过 Enter 提交，明确记录为 `origin=player_command`，约 293 ms 后收到 `ability.alice.basic_attack` 指令。
+
+同一 request=`552b606e-4c7a-fde7-94be-f0aebc6ad7e1`、directive=`6f188e0a-0add-42cc-8e80-fee7062be9bd` 在 15:16:25.842 进入真实 BT Task，25.844 播放 `AM_Alice_BasicAttack`（instance=4）；26.221 收到该实例命中通知，GAS 对 Boss 造成 12 点伤害；26.847 生成 `executed / GAS_DAMAGE_APPLIED`，26.982 的 sequence=2 回执获服务确认。该指令的 BT、Montage、命中和 executed 日志各出现一次，Boss 遥测 `damage_received=12` 提供旁证。accepted sequence=1 和 executed sequence=2 是不同阶段的反馈，不能误计为两次攻击。
+
+据此将这一轮 Main 手动普攻的“发送→服务指令→BT→Montage 通知→真实伤害→执行回执”记为通过，补充前节隔离回归留下的实机证据。该轮未出现普攻接近阶段，也没有接入动画后的爆破或故障注入，不据日志推断动画画面质量、导航验收或所有指令去重已完成。证据保存在 `Saved/Companion/Issue20Playtest-20261029-BTAnimation/`；#20、#22 仍未关闭，#21 回执持久恢复另见后续开发记录。
 
 ### 复现隔离 HTTP 回归
 

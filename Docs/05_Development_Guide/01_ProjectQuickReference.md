@@ -6,20 +6,18 @@
 
 | 项目 | 当前配置 |
 | --- | --- |
-| 引擎与模块 | [AesirWarden.uproject](../../AesirWarden.uproject)：UE 5.8，运行模块 `AesirWarden` |
-| 开发工具 | Windows C++ 工具链，Rider 或 Visual Studio |
-| 运行插件 | `GASToolsets`、`GameplayAbilities`、`StateTree`、`GameplayStateTree`、`MotionWarping` |
-| 编辑器插件 | `ModelingToolsEditorMode`，仅 Editor 目标启用 |
+| 引擎与模块 | [AesirWarden.uproject](../../AesirWarden.uproject)：UE 5.8.0、CL55116800，运行模块 `AesirWarden`；本机引擎 `D:/Program Files/Epic/UE_5.8` |
+| 开发工具 | Visual Studio C++工具链；当前MSVC编译器14.51.36260、Windows SDK 10.0.26100.0，编译器有既有非首选版本提示 |
+| 运行插件 | `GameplayAbilities`、`StateTree`、`GameplayStateTree`、`MotionWarping` |
+| 编辑器插件 | `ModelingToolsEditorMode`和引擎实验`GASToolsets`；后者为EditorOnly/NoRedist，不是运行库 |
+| 实验内容插件 | 工程启用`WaterExtras`，依赖`Water`；正式cooked包适用性另验，不作为外购插件恢复 |
 | 目标平台 | Windows，默认 DX12；30 FPS 为目标，正式判据见[评估方案](../08_RL_Research/03_EvaluationProtocol.md) |
-| 启动地图 | `GameDefaultMap`、`EditorStartupMap` 均为 `/Game/Aesir/Maps/L_OpenWorld` |
+| 启动地图 | `GameDefaultMap`、`EditorStartupMap`均为`/Game/Main.Main`；同时恢复完整外部Actor/Object |
 | 默认 GameMode | `/Game/Aesir/Framework/BP_AesirGameMode` |
 
 **公开仓库不包含完整可运行资产。** 地图、第三方原始素材和包含外部动作数据的 Animation Sequence 未完整收录，单独克隆不能直接运行完整 Boss 战。项目自制 Blueprint、GAS、BT、UI 及部分动画配置资产按当前白名单跟踪；允许提交的 UE 二进制资产使用 Git LFS。
 
-完整工程恢复仍依赖本地或受限访问副本，以下内容尚待实际备份后补齐：
-
-- 完整工程/`Content` 备份位置：**待补**。
-- 对应代码与资产版本、恢复日期和首次运行结果：**待补**。
+完整工程恢复入口见[工程基线、私有资产快照与恢复](15_ProjectBaselineRecovery.md)：快照ID、实际存储位置、manifest逐文件哈希、代码工作区、引擎/插件、恢复命令和构建/启动记录集中维护于该页。使用工程外的新目录恢复，不覆盖当前工作区。
 
 恢复后生成工程文件，编译 `AesirWardenEditor`，再检查地图、Blueprint 父类、GameMode 和输入绑定。`Binaries/`、`Intermediate/`、`DerivedDataCache/` 是可重新生成的本地产物。
 
@@ -34,13 +32,15 @@
 
 ## 服务连接
 
-下表是当前源码默认值，供开发联调；正式目标为本地Boss和远程HTTPS NPC，配置入口、玩家身份、缓存、模型分发和断网要求见[部署说明](../02_Design_Doc/TDD/06_Deployment.md)。当前两个NPC Subsystem仍需补可配置地址及认证，不能只修改INI即宣称已接入正式服务器。
+下表按当前Config和源码核对。scoped聊天子系统已读取`[Aesir.Companion]`和环境覆盖，并将配置交给战斗/恢复链；旧legacy子系统的默认地址不代表当前scoped连接。正式身份、完整同步和模型交付目标见[部署说明](../02_Design_Doc/TDD/06_Deployment.md)，配置能力存在不等于已通过生产验收。
 
 | 模式 | 当前 UE 默认地址 | 运行要求 |
 | --- | --- | --- |
 | BT Boss | 无外部策略服务 | 本地 BT 战斗可独立运行 |
 | PPO Boss | `http://127.0.0.1:8012` | 准备 `aesir-ai-service`、Python 环境与兼容模型；按[Boss RL 契约](../08_RL_Research/01_BossRLContract.md)核对观测、动作和模型 |
-| NPC 聊天与命令 | `http://127.0.0.1:8011` | 两个 UE Subsystem 当前使用此默认地址，联调时与 Python 服务实际端口对齐 |
+| scoped NPC聊天与命令 | DefaultGame.ini当前配置`https://ai.yychainsaw.xyz` | `AESIR_NPC_BASE_URL`可覆盖；需授权SaveId；Bearer仅从环境读取，禁止打印或写入资产 |
+
+不需要AI服务的恢复验证仅为子进程覆盖回环地址和无效SaveId，见恢复指南；不能因为没有启动本地Python就假设当前默认配置不会连接线上NPC。
 
 ## 配置文件
 

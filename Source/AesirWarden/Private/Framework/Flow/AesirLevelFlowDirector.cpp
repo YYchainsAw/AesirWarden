@@ -2,6 +2,7 @@
 
 
 #include "Framework/Flow/AesirLevelFlowDirector.h"
+#include "Framework/AesirCombatPrototypeGameMode.h"
 #include "AesirWarden.h"
 #include "Combat/AesirHealthComponent.h"
 #include "Characters/Enemy/AesirEnemyCharacter.h"
@@ -88,6 +89,11 @@ void AAesirLevelFlowDirector::TryInitializeFlow()
 	}
 
 	bInitialized = true;
+	if (auto* Mode = GetWorld()->GetAuthGameMode<AAesirCombatPrototypeGameMode>())
+	{
+		Mode->RegisterMatchPlayer(PlayerPawnRef.Get());
+		if (IsValid(PrimaryMatchBoss)) Mode->RegisterMatchBoss(PrimaryMatchBoss);
+	}
 	if (UAesirMainMenuWidget* Menu = Cast<UAesirMainMenuWidget>(MainMenuRef))
 	{
 		Menu->OnStartRequested.AddUniqueDynamic(this, &AAesirLevelFlowDirector::HandleStartRequested);
@@ -96,6 +102,11 @@ void AAesirLevelFlowDirector::TryInitializeFlow()
 	OnMainMenuCreated(MainMenuRef.Get());
 	if (!IsActorBeingDestroyed())
 	{
+		if (const auto* Mode = GetWorld()->GetAuthGameMode<AGameModeBase>();
+			Mode && UGameplayStatics::HasOption(Mode->OptionsString, TEXT("AesirRetry")))
+		{
+			bRetryPending = true;
+		}
 		EnterMainMenu();
 	}
 }
@@ -141,9 +152,9 @@ void AAesirLevelFlowDirector::PresentMainMenu()
 	PlayerControllerRef->SetShowMouseCursor(true);
 	PrepareMainMenuPresentation();
 	SetFlowState(EAesirLevelFlowState::MainMenu);
-	RefreshMenuStreamingState();
 	GetWorldTimerManager().SetTimer(MenuStreamingTimerHandle, this,
 		&AAesirLevelFlowDirector::RefreshMenuStreamingState, 0.1f, true);
+	RefreshMenuStreamingState();
 }
 
 bool AAesirLevelFlowDirector::IsStartupStreamingReady() const
@@ -177,6 +188,11 @@ void AAesirLevelFlowDirector::RefreshMenuStreamingState()
 			Menu->FocusDefaultAction();
 			bMenuFocusInitialized = true;
 		}
+	}
+	if (bRetryPending && bStartupStreamingReady)
+	{
+		bRetryPending = false;
+		if (RequestStartGame()) SkipOpeningCinematic();
 	}
 }
 
@@ -243,11 +259,12 @@ bool AAesirLevelFlowDirector::RequestStartGame()
 		return false;
 	}
 
-	RefreshMenuStreamingState();
+	bStartupStreamingReady = IsStartupStreamingReady();
 	if (!bStartupStreamingReady)
 	{
 		return false;
 	}
+	bRetryPending = false;
 	OpeningFailureStatus = FText::GetEmpty();
 	MainMenuRef->RemoveFromParent();
 	PlayerControllerRef->SetShowMouseCursor(false);
@@ -514,28 +531,56 @@ bool AAesirLevelFlowDirector::BeginBossCombat(AActor* PrimaryHostile)
 	if (!bInitialized || CurrentState != EAesirLevelFlowState::Exploration ||
 		!IsValid(Cast<AAesirEnemyCharacter>(PrimaryHostile)) || !IsValid(Health) ||
 		Health->IsDead() || !GetGameInstance()) { return false; }
-	UCompanionChatSubsystem* Chat = GetGameInstance()->GetSubsystem<UCompanionChatSubsystem>();
-	UCompanionCombatSubsystem* Combat = GetGameInstance()->GetSubsystem<UCompanionCombatSubsystem>();
-	CompanionScoped::FBinding Binding;
-	FString BaseUrl;
-	AAesirCompanionCharacter* Companion = nullptr;
-	if (!Chat || !Combat || !Chat->BeginCombatHandoff(Binding, BaseUrl, Companion)) { return false; }
-	Combat->OnEncounterClosed.RemoveAll(this);
-	Combat->OnEncounterClosed.AddUObject(this, &AAesirLevelFlowDirector::HandleCompanionEncounterClosed);
-	if (!Combat->BeginCombatEncounter(Binding, BaseUrl, Companion, PrimaryHostile))
-	{
-		Chat->EndCombatHandoff();
-		return false;
-	}
+	if (auto* Mode = GetWorld()->GetAuthGameMode<AAesirCombatPrototypeGameMode>();
+		Mode && (Mode->GetMatchResult() != EAesirMatchResult::None || !Mode->RegisterMatchBoss(PrimaryHostile))) return false;
 	EncounterBoss = PrimaryHostile;
 	PrimaryHostile->FindComponentByClass<UAesirHealthComponent>()->OnDeath.AddUniqueDynamic(
 		this, &AAesirLevelFlowDirector::HandleEncounterBossDeath);
 	SetFlowState(EAesirLevelFlowState::BossCombat);
+	if (CurrentState == EAesirLevelFlowState::BossCombat && EncounterBoss.IsValid())
+	{
+		// Allow the already-started local fight to continue while a configured
+		// companion finishes binding its run.
+		GetWorldTimerManager().SetTimer(CompanionHandoffTimer, this,
+			&AAesirLevelFlowDirector::TryBeginCompanionEncounter, 0.25f, true);
+		TryBeginCompanionEncounter();
+	}
 	return true;
+}
+
+void AAesirLevelFlowDirector::TryBeginCompanionEncounter()
+{
+	AActor* Boss = EncounterBoss.Get();
+	UGameInstance* Instance = GetGameInstance();
+	if (CurrentState != EAesirLevelFlowState::BossCombat || !Boss || !Instance)
+	{
+		GetWorldTimerManager().ClearTimer(CompanionHandoffTimer);
+		return;
+	}
+	auto* Chat = Instance->GetSubsystem<UCompanionChatSubsystem>();
+	auto* Combat = Instance->GetSubsystem<UCompanionCombatSubsystem>();
+	CompanionScoped::FBinding Binding;
+	FString BaseUrl;
+	AAesirCompanionCharacter* Companion = nullptr;
+	if (!Chat || !Combat || !Chat->BeginCombatHandoff(Binding, BaseUrl, Companion)) return;
+	if (CurrentState != EAesirLevelFlowState::BossCombat || EncounterBoss.Get() != Boss)
+	{
+		Chat->EndCombatHandoff();
+		return;
+	}
+	Combat->OnEncounterClosed.RemoveAll(this);
+	Combat->OnEncounterClosed.AddUObject(this, &AAesirLevelFlowDirector::HandleCompanionEncounterClosed);
+	if (!Combat->BeginCombatEncounter(Binding, BaseUrl, Companion, Boss))
+	{
+		Chat->EndCombatHandoff();
+		return;
+	}
+	GetWorldTimerManager().ClearTimer(CompanionHandoffTimer);
 }
 
 void AAesirLevelFlowDirector::EndBossCombat(bool bReturnToExploration)
 {
+	GetWorldTimerManager().ClearTimer(CompanionHandoffTimer);
 	if (AActor* Boss = EncounterBoss.Get())
 	{
 		if (UAesirHealthComponent* Health = Boss->FindComponentByClass<UAesirHealthComponent>())
@@ -544,10 +589,12 @@ void AAesirLevelFlowDirector::EndBossCombat(bool bReturnToExploration)
 		}
 	}
 	EncounterBoss.Reset();
-	if (!bReturnToExploration && CurrentState == EAesirLevelFlowState::BossCombat)
+	if (!bReturnToExploration)
 	{
+		HideGameplayHUD();
 		SetFlowState(EAesirLevelFlowState::Results);
 	}
+	else if (CurrentState == EAesirLevelFlowState::BossCombat) SetFlowState(EAesirLevelFlowState::Exploration);
 	if (GetGameInstance())
 	{
 		if (UCompanionCombatSubsystem* Combat = GetGameInstance()->GetSubsystem<UCompanionCombatSubsystem>())
@@ -560,19 +607,13 @@ void AAesirLevelFlowDirector::EndBossCombat(bool bReturnToExploration)
 
 void AAesirLevelFlowDirector::HandleEncounterBossDeath(AController*, AActor*)
 {
+	if (const auto* Mode = GetWorld()->GetAuthGameMode<AAesirCombatPrototypeGameMode>();
+		Mode && Mode->GetMatchBoss() == EncounterBoss.Get()) return; // The match arbiter resolves simultaneous deaths.
 	EndBossCombat(true);
 }
 
 void AAesirLevelFlowDirector::HandleCompanionEncounterClosed()
 {
-	if (AActor* Boss = EncounterBoss.Get())
-	{
-		if (UAesirHealthComponent* Health = Boss->FindComponentByClass<UAesirHealthComponent>())
-		{
-			Health->OnDeath.RemoveDynamic(this, &AAesirLevelFlowDirector::HandleEncounterBossDeath);
-		}
-	}
-	EncounterBoss.Reset();
 	if (GetGameInstance())
 	{
 		if (UCompanionChatSubsystem* Chat = GetGameInstance()->GetSubsystem<UCompanionChatSubsystem>())
@@ -580,7 +621,6 @@ void AAesirLevelFlowDirector::HandleCompanionEncounterClosed()
 			Chat->EndCombatHandoff();
 		}
 	}
-	if (CurrentState == EAesirLevelFlowState::BossCombat) { SetFlowState(EAesirLevelFlowState::Exploration); }
 }
 
 void AAesirLevelFlowDirector::AcquireInputLocks()
@@ -651,6 +691,7 @@ void AAesirLevelFlowDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	GetWorldTimerManager().ClearTimer(InitializationTimerHandle);
 	GetWorldTimerManager().ClearTimer(CameraHandoffTimerHandle);
 	GetWorldTimerManager().ClearTimer(MenuStreamingTimerHandle);
+	GetWorldTimerManager().ClearTimer(CompanionHandoffTimer);
 	RestoreGameplayHUD();
 	UnbindOpeningSequence();
 	if (IsValid(ActiveOpeningPlayer))

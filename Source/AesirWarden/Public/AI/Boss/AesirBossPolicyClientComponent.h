@@ -31,6 +31,8 @@ public:
 	bool IsRunning() const;
 
 private:
+	friend struct FBossPolicyClientTestAccess;
+
 	void RequestDecision();
 	void HandleDecisionResponse(
 		FHttpRequestPtr Request,

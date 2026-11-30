@@ -4,6 +4,7 @@
 #include "Abilities/AesirAttributeSet.h"
 #include "Abilities/Companion/AesirCompanionAttributeSet.h"
 #include "AI/Companion/AesirCompanionCombatComponent.h"
+#include "Animation/AnimMontage.h"
 #include "Combat/AesirHealthComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Tags/AesirGameplayTags.h"
@@ -20,6 +21,23 @@ AAesirCompanionCharacter::AAesirCompanionCharacter()
 UAbilitySystemComponent* AAesirCompanionCharacter::GetAbilitySystemComponent() const
 {
 	return CompanionAbilitySystem;
+}
+
+bool AAesirCompanionCharacter::GetCombatAnimation(const FString& AbilityId, UAnimMontage*& OutMontage, float& OutPlayRate) const
+{
+	OutMontage = nullptr;
+	OutPlayRate = 1.0f;
+	if (AbilityId == TEXT("ability.alice.basic_attack"))
+	{
+		OutMontage = BasicAttackMontage;
+		OutPlayRate = BasicAttackPlayRate;
+	}
+	else if (AbilityId == TEXT("ability.alice.explosion"))
+	{
+		OutMontage = ExplosionMontage;
+		OutPlayRate = ExplosionPlayRate;
+	}
+	return IsValid(OutMontage) && FMath::IsFinite(OutPlayRate) && OutPlayRate > 0.0f;
 }
 
 void AAesirCompanionCharacter::BeginPlay()

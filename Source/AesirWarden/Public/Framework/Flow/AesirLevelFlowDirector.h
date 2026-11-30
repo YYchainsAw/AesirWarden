@@ -90,6 +90,10 @@ protected:
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "Aesir|Level Flow|Scene")
 	TObjectPtr<ACameraActor> MenuCamera;
 
+	/** First-level objective, independent of companion service availability. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "Aesir|Level Flow|Combat")
+	TObjectPtr<AActor> PrimaryMatchBoss;
+
 	/** Optional placed Sequence actor. Keep its Auto Play disabled in the level. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "Aesir|Level Flow|Scene")
 	TObjectPtr<ALevelSequenceActor> OpeningSequenceActor;
@@ -148,6 +152,7 @@ private:
 	void CompleteGameplayCameraHandoff();
 	void UnbindOpeningSequence();
 	void HandleCompanionEncounterClosed();
+	void TryBeginCompanionEncounter();
 
 	UFUNCTION()
 	void HandleEncounterBossDeath(AController* InstigatedBy, AActor* DamageCauser);
@@ -169,6 +174,7 @@ private:
 	FTimerHandle InitializationTimerHandle;
 	FTimerHandle CameraHandoffTimerHandle;
 	FTimerHandle MenuStreamingTimerHandle;
+	FTimerHandle CompanionHandoffTimer;
 	TWeakObjectPtr<AActor> EncounterBoss;
 	double InitializationStartedAt = 0.0;
 	double GameplayStreamingStartedAt = 0.0;
@@ -179,6 +185,7 @@ private:
 	bool bOpeningPresentationPending = false;
 	bool bWaitingForGameplayStreaming = false;
 	bool bMenuFocusInitialized = false;
+	bool bRetryPending = false;
 	FText OpeningFailureStatus;
 	TMap<TWeakObjectPtr<UUserWidget>, ESlateVisibility> HiddenGameplayHUD;
 };

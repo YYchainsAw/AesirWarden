@@ -34,7 +34,7 @@ public:
 	void AbortCombatEncounter(const FString& Reason = TEXT("CONTEXT_INVALIDATED"));
 
 	UFUNCTION(BlueprintCallable, Category = "Aesir|Companion Combat")
-	void SendCombatMessage(const FString& Text);
+	bool SendCombatMessage(const FString& Text);
 
 	/** Retries the exact pending control/request/receipt, never a new logical operation. */
 	UFUNCTION(BlueprintCallable, Category = "Aesir|Companion Combat")
@@ -57,6 +57,7 @@ public:
 
 private:
 	friend class FCompanionCombatTransportTest;
+	friend class FCompanionChatInputTest;
 
 	struct FStep
 	{
@@ -69,6 +70,7 @@ private:
 		double FirstSentAt = 0.0;
 		int64 Generation = 0;
 		bool bPlayerCommand = false;
+		bool bRejectedBeforeTransport = false;
 	};
 	struct FControl
 	{
