@@ -79,6 +79,7 @@ private:
 	void StartPossessedBossPolicy();
 	void StopPossessedBossPolicy(EAesirBossEpisodeResult Result);
 	void ClearLevelStartBinding();
+	bool ShouldUseReinforcementLearningPolicy() const;
 
 	UFUNCTION()
 	void HandleLevelFlowStateChanged(EAesirLevelFlowState PreviousState, EAesirLevelFlowState NewState);

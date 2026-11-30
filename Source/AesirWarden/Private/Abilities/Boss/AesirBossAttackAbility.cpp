@@ -60,6 +60,18 @@ bool UAesirBossAttackAbility::CanActivateAbility(
 		return false;
 	}
 
+	// Some Blueprint children serialize empty ActivationBlockedTags, which
+	// drops the constructor default. Enforce the shared attack recovery here.
+	const UAbilitySystemComponent* AbilitySystem = ActorInfo
+		? ActorInfo->AbilitySystemComponent.Get()
+		: nullptr;
+	if (AbilitySystem &&
+		AbilitySystem->HasMatchingGameplayTag(
+			AesirGameplayTags::Cooldown_Boss_GlobalAttack))
+	{
+		return false;
+	}
+
 	const AActor* AvatarActor = ActorInfo
 		? ActorInfo->AvatarActor.Get()
 		: nullptr;

@@ -170,6 +170,14 @@ EAesirBossActionResult UAesirBossActionComponent::ValidateAction(
 		return EAesirBossActionResult::BlockedByGAS;
 	}
 
+	if (Action == EAesirBossAction::Pursue && IsValid(Target))
+	{
+		if (FVector::Dist2D(ControlledAvatar->GetActorLocation(), Target->GetActorLocation()) <= 200.0f)
+		{
+			return EAesirBossActionResult::BlockedByGAS;
+		}
+	}
+
 	return EAesirBossActionResult::Accepted;
 }
 

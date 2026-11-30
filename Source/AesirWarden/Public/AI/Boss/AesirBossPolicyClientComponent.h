@@ -38,6 +38,8 @@ private:
 	friend struct FBossPolicyClientTestAccess;
 
 	UAesirBossProcessSubsystem* GetProcessHost() const;
+	FString ResolveUnmanagedServiceBaseUrl() const;
+	float ResolveRequestTimeoutSeconds() const;
 	void RequestDecision();
 	void HandleDecisionResponse(
 		FHttpRequestPtr Request,

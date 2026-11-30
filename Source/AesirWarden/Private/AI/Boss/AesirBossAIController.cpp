@@ -17,6 +17,8 @@
 #include "Framework/Flow/AesirLevelFlowDirector.h"
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 AAesirBossAIController::AAesirBossAIController()
 {
@@ -307,7 +309,7 @@ void AAesirBossAIController::OnPossess(APawn* InPawn)
 	bWaitingForLevelStart = false;
 	bMatchCombatEnded = false;
 	ResetDecisionDebounce();
-	ActivePolicySource = bUseReinforcementLearningPolicy
+	ActivePolicySource = ShouldUseReinforcementLearningPolicy()
 		? EAesirBossPolicySource::ReinforcementLearning
 		: DefaultPolicySource;
 
@@ -335,12 +337,13 @@ void AAesirBossAIController::StartPossessedBossPolicy()
 	if (!IsValid(InPawn) || bWaitingForLevelStart)
 		return;
 
+	const bool bUseRL = ShouldUseReinforcementLearningPolicy();
 	if (IsValid(BossTelemetryComponent))
 	{
 		BossTelemetryComponent->StartEpisode(
 			ActivePolicySource,
 			FString());
-		if (!bUseReinforcementLearningPolicy)
+		if (!bUseRL)
 		{
 			BossTelemetryComponent->SetPolicyIdentifier(
 				BehaviorTreePolicyIdentifier);
@@ -353,7 +356,7 @@ void AAesirBossAIController::StartPossessedBossPolicy()
 			BossTelemetryComponent);
 	}
 
-	if (bUseReinforcementLearningPolicy &&
+	if (bUseRL &&
 		IsValid(BossPolicyClientComponent))
 	{
 		BossPolicyClientComponent->Initialize(
@@ -387,9 +390,29 @@ void AAesirBossAIController::HandleLevelFlowStateChanged(
 		return;
 	}
 	bWaitingForLevelStart = false;
-	ActivePolicySource = bUseReinforcementLearningPolicy
+	ActivePolicySource = ShouldUseReinforcementLearningPolicy()
 		? EAesirBossPolicySource::ReinforcementLearning : DefaultPolicySource;
 	StartPossessedBossPolicy();
+}
+
+bool AAesirBossAIController::ShouldUseReinforcementLearningPolicy() const
+{
+	FString PolicyOverride;
+	if (FParse::Value(FCommandLine::Get(), TEXT("AesirBossPolicy="), PolicyOverride))
+	{
+		PolicyOverride.TrimStartAndEndInline();
+		if (PolicyOverride.Equals(TEXT("RL"), ESearchCase::IgnoreCase) ||
+			PolicyOverride.Equals(TEXT("ReinforcementLearning"), ESearchCase::IgnoreCase))
+		{
+			return true;
+		}
+		if (PolicyOverride.Equals(TEXT("BT"), ESearchCase::IgnoreCase) ||
+			PolicyOverride.Equals(TEXT("BehaviorTree"), ESearchCase::IgnoreCase))
+		{
+			return false;
+		}
+	}
+	return bUseReinforcementLearningPolicy;
 }
 
 void AAesirBossAIController::ClearLevelStartBinding()

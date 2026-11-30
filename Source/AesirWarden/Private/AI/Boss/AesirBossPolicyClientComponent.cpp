@@ -15,6 +15,8 @@
 #include "Interfaces/IHttpRequest.h"
 #include "Interfaces/IHttpResponse.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Services/Boss/AesirBossProcessSubsystem.h"
@@ -90,6 +92,47 @@ bool UAesirBossPolicyClientComponent::IsRunning() const
 	return bRunning;
 }
 
+FString UAesirBossPolicyClientComponent::ResolveUnmanagedServiceBaseUrl() const
+{
+	FString OverrideUrl;
+	if (FParse::Value(FCommandLine::Get(), TEXT("AesirBossServiceUrl="), OverrideUrl))
+	{
+		OverrideUrl.TrimStartAndEndInline();
+		const FString LoopbackPrefix(TEXT("http://127.0.0.1:"));
+		if (OverrideUrl.StartsWith(LoopbackPrefix))
+		{
+			const FString PortText = OverrideUrl.Mid(LoopbackPrefix.Len());
+			bool bDigitsOnly = !PortText.IsEmpty() && PortText.Len() <= 5;
+			for (const TCHAR Ch : PortText)
+			{
+				if (Ch < TEXT('0') || Ch > TEXT('9'))
+				{
+					bDigitsOnly = false;
+					break;
+				}
+			}
+			const int32 ParsedPort = bDigitsOnly ? FCString::Atoi(*PortText) : 0;
+			if (ParsedPort >= 1 && ParsedPort <= 65535)
+			{
+				return OverrideUrl;
+			}
+		}
+	}
+	return ServiceBaseUrl;
+}
+
+float UAesirBossPolicyClientComponent::ResolveRequestTimeoutSeconds() const
+{
+	float OverrideTimeout = 0.0f;
+	if (FParse::Value(FCommandLine::Get(), TEXT("AesirBossRequestTimeout="), OverrideTimeout) &&
+		FMath::IsFinite(OverrideTimeout) &&
+		OverrideTimeout >= 0.05f && OverrideTimeout <= 2.0f)
+	{
+		return OverrideTimeout;
+	}
+	return RequestTimeoutSeconds;
+}
+
 void UAesirBossPolicyClientComponent::RequestDecision()
 {
 	if (!bRunning || ActiveRequest.IsValid() ||
@@ -98,7 +141,7 @@ void UAesirBossPolicyClientComponent::RequestDecision()
 		return;
 	}
 
-	FString DecisionBaseUrl = ServiceBaseUrl;
+	FString DecisionBaseUrl = ResolveUnmanagedServiceBaseUrl();
 	if (UAesirBossProcessSubsystem* Host = GetProcessHost(); Host && Host->IsEnabled())
 	{
 		if (Host->GetState() == EAesirBossProcessState::Starting) return;
@@ -156,7 +199,7 @@ void UAesirBossPolicyClientComponent::RequestDecision()
 	Request->SetURL(
 		DecisionBaseUrl + TEXT("/v1/boss/policy/decide"));
 	Request->SetVerb(TEXT("POST"));
-	Request->SetTimeout(RequestTimeoutSeconds);
+	Request->SetTimeout(ResolveRequestTimeoutSeconds());
 	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
 	Request->SetContentAsString(Body);
 
