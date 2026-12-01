@@ -25,7 +25,7 @@ public:
 	void Initialize(
 		AAesirBossAIController* InController,
 		UAesirBossObservationComponent* InObservationComponent);
-	void Start(AActor* InitialTarget = nullptr);
+	void Start(AActor* InitialTarget = nullptr, const FString& StyleId = TEXT("balanced"));
 	void Stop();
 
 	UFUNCTION(BlueprintPure, Category = "Aesir|AI|Boss|Policy")
@@ -41,6 +41,8 @@ private:
 	FString ResolveUnmanagedServiceBaseUrl() const;
 	float ResolveRequestTimeoutSeconds() const;
 	void RequestDecision();
+	void RequestStyleHealth(const FString& BaseUrl);
+	void HandleStyleHealth(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bSucceeded);
 	void HandleDecisionResponse(
 		FHttpRequestPtr Request,
 		FHttpResponsePtr Response,
@@ -78,6 +80,8 @@ private:
 
 	FHttpRequestPtr ActiveRequest;
 	FAesirBossObservation PendingObservation;
+	FString RequestedStyleId;
+	FString ActiveStyleId;
 	FTimerHandle DecisionTimerHandle;
 	int32 ConsecutiveFailures = 0;
 	bool bRunning = false;

@@ -100,6 +100,46 @@ bool HashFile(const FString& Path, FString& Hash, FString& Error, TArray<uint8>*
 	Hash = BytesToHex(Digest, UE_ARRAY_COUNT(Digest));
 	return true;
 }
+
+bool ReadRuntimeModelIdentity(const FJsonObject& Model, FIdentity& Identity, FString& Error)
+{
+	double Schema = 0.0;
+	double ObservationDimension = 0.0;
+	double ActionCount = 0.0;
+	if (!Model.TryGetNumberField(TEXT("schema_version"), Schema) || Schema != 4.0 ||
+		!Model.TryGetNumberField(TEXT("observation_dimension"), ObservationDimension) || ObservationDimension != 26.0 ||
+		!Model.TryGetNumberField(TEXT("action_count"), ActionCount) || ActionCount != 9.0)
+	{
+		Error = TEXT("Boss runtime model must use schema 4, 26 observation features and 9 actions.");
+		return false;
+	}
+
+	auto ReadIdentity = [&Model, &Error](const TCHAR* Field, FString& Value)
+	{
+		if (!Model.HasTypedField<EJson::String>(Field) ||
+			!Model.TryGetStringField(Field, Value) || Value.TrimStartAndEnd().IsEmpty())
+		{
+			Error = FString::Printf(TEXT("Boss runtime manifest model field %s must be a non-empty string."), Field);
+			return false;
+		}
+		return true;
+	};
+	if (!ReadIdentity(TEXT("model_id"), Identity.ModelId) ||
+		!ReadIdentity(TEXT("model_sha256"), Identity.ModelSha256) ||
+		!ReadIdentity(TEXT("release_id"), Identity.ReleaseId) ||
+		!ReadIdentity(TEXT("simulation_revision"), Identity.SimulationRevision) ||
+		!ReadIdentity(TEXT("reward_revision"), Identity.RewardRevision))
+	{
+		return false;
+	}
+	if (!IsSHA256(Identity.ModelSha256))
+	{
+		Error = TEXT("Boss runtime manifest model_sha256 must contain 64 hexadecimal characters.");
+		return false;
+	}
+	Identity.ModelSha256.ToLowerInline();
+	return true;
+}
 #endif
 }
 
@@ -107,10 +147,10 @@ bool ValidateBundle(
 	const FString& Executable,
 	const FString& ExpectedExeSHA256,
 	const FString& ExpectedManifestSHA256,
-	FIdentity& Out,
+	TMap<FString, FIdentity>& Out,
 	FString& Error)
 {
-	Out = FIdentity();
+	Out.Reset();
 	Error.Reset();
 #if PLATFORM_WINDOWS
 	if (!IsSHA256(ExpectedExeSHA256) || !IsSHA256(ExpectedManifestSHA256))
@@ -158,42 +198,46 @@ bool ValidateBundle(
 		return false;
 	}
 
-	double Schema = 0.0;
-	double ObservationDimension = 0.0;
-	double ActionCount = 0.0;
-	if (!(*Model)->TryGetNumberField(TEXT("schema_version"), Schema) || Schema != 4.0 ||
-		!(*Model)->TryGetNumberField(TEXT("observation_dimension"), ObservationDimension) || ObservationDimension != 26.0 ||
-		!(*Model)->TryGetNumberField(TEXT("action_count"), ActionCount) || ActionCount != 9.0)
-	{
-		Error = TEXT("Boss runtime model must use schema 4, 26 observation features and 9 actions.");
+	FIdentity Balanced;
+	if (!ReadRuntimeModelIdentity(**Model, Balanced, Error))
 		return false;
-	}
-
-	FIdentity Identity;
-	auto ReadIdentity = [&Model, &Error](const TCHAR* Field, FString& Value)
+	TMap<FString, FIdentity> Identities;
+	Identities.Add(TEXT("balanced"), Balanced);
+	if (Manifest->HasField(TEXT("styles")))
 	{
-		if (!(*Model)->TryGetStringField(Field, Value) || Value.TrimStartAndEnd().IsEmpty())
+		const TSharedPtr<FJsonObject>* Styles = nullptr;
+		if (!Manifest->TryGetObjectField(TEXT("styles"), Styles) || (*Styles)->Values.Num() != 3)
 		{
-			Error = FString::Printf(TEXT("Boss runtime manifest model field %s must be a non-empty string."), Field);
+			Error = TEXT("Boss runtime archive must define balanced, aggressive and defensive styles.");
 			return false;
 		}
-		return true;
-	};
-	if (!ReadIdentity(TEXT("model_id"), Identity.ModelId) ||
-		!ReadIdentity(TEXT("model_sha256"), Identity.ModelSha256) ||
-		!ReadIdentity(TEXT("release_id"), Identity.ReleaseId) ||
-		!ReadIdentity(TEXT("simulation_revision"), Identity.SimulationRevision) ||
-		!ReadIdentity(TEXT("reward_revision"), Identity.RewardRevision))
-	{
-		return false;
+		for (const TCHAR* StyleId : {TEXT("balanced"), TEXT("aggressive"), TEXT("defensive")})
+		{
+			const TSharedPtr<FJsonObject>* StyledModel = nullptr;
+			if (!(*Styles)->TryGetObjectField(StyleId, StyledModel))
+			{
+				Error = FString::Printf(TEXT("Boss runtime archive has no %s model."), StyleId);
+				return false;
+			}
+			FIdentity Style;
+			if (!ReadRuntimeModelIdentity(**StyledModel, Style, Error))
+				return false;
+			if (Style.SimulationRevision != Balanced.SimulationRevision || Style.RewardRevision != Balanced.RewardRevision)
+			{
+				Error = TEXT("Boss runtime archive styles must share simulation and reward revisions.");
+				return false;
+			}
+			if (FCString::Strcmp(StyleId, TEXT("balanced")) == 0 &&
+				(Style.ModelId != Balanced.ModelId || Style.ModelSha256 != Balanced.ModelSha256 ||
+				 Style.ReleaseId != Balanced.ReleaseId))
+			{
+				Error = TEXT("Boss runtime archive balanced identity does not match the default model.");
+				return false;
+			}
+			Identities.Add(StyleId, MoveTemp(Style));
+		}
 	}
-	if (!IsSHA256(Identity.ModelSha256))
-	{
-		Error = TEXT("Boss runtime manifest model_sha256 must contain 64 hexadecimal characters.");
-		return false;
-	}
-	Identity.ModelSha256.ToLowerInline();
-	Out = MoveTemp(Identity);
+	Out = MoveTemp(Identities);
 	return true;
 #else
 	Error = TEXT("Managed Boss runtime bundles require 64-bit Windows.");

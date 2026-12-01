@@ -19,6 +19,6 @@ bool ValidateBundle(
 	const FString& Executable,
 	const FString& ExpectedExeSHA256,
 	const FString& ExpectedManifestSHA256,
-	FIdentity& Out,
+	TMap<FString, FIdentity>& Out,
 	FString& Error);
 }

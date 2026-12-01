@@ -110,7 +110,6 @@ bool UAesirBossActionComponent::ActionRequiresTarget(
 		Action == EAesirBossAction::HeavyAttack ||
 		Action == EAesirBossAction::Pursue ||
 		Action == EAesirBossAction::Disengage ||
-		Action == EAesirBossAction::UseAbility ||
 		Action == EAesirBossAction::GapCloserSkill ||
 		Action == EAesirBossAction::UnblockableAreaSkill;
 }
@@ -125,6 +124,10 @@ EAesirBossActionResult UAesirBossActionComponent::ValidateAction(
 
 	if (!ControlledAvatar->HasAuthority())
 		return EAesirBossActionResult::NotAuthority;
+
+	// Schema v4 reserves action 6 without enabling it for any style.
+	if (Action == EAesirBossAction::UseAbility)
+		return EAesirBossActionResult::NotConfigured;
 
 	if (ActionRequiresTarget(Action) && !IsValid(Target))
 		return EAesirBossActionResult::InvalidTarget;

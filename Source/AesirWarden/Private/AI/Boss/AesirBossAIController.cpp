@@ -5,12 +5,14 @@
 
 #include "AesirWarden.h"
 #include "AI/Boss/AesirBossActionComponent.h"
+#include "AI/Boss/AesirBossAdaptationSubsystem.h"
 #include "AI/Boss/AesirBossObservationComponent.h"
 #include "AI/Boss/AesirBossPolicyClientComponent.h"
 #include "AI/Boss/AesirBossRewardComponent.h"
 #include "AI/Boss/AesirBossTelemetryComponent.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "BrainComponent.h"
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Framework/AesirCombatPrototypeGameMode.h"
@@ -193,10 +195,11 @@ void AAesirBossAIController::ActivateBehaviorTreeFallback(
 
 	if (IsValid(BossPolicyClientComponent))
 		BossPolicyClientComponent->Stop();
+	FAesirBossEpisodeSummary AbortedEpisode;
 	if (IsValid(BossTelemetryComponent) &&
 		BossTelemetryComponent->IsEpisodeActive())
 	{
-		BossTelemetryComponent->EndEpisode(
+		AbortedEpisode = BossTelemetryComponent->EndEpisode(
 			EAesirBossEpisodeResult::Aborted);
 	}
 
@@ -206,6 +209,8 @@ void AAesirBossAIController::ActivateBehaviorTreeFallback(
 	{
 		BossTelemetryComponent->SetPolicyIdentifier(
 			BehaviorTreePolicyIdentifier);
+		BossTelemetryComponent->SetRequestedStyle(
+			AbortedEpisode.RequestedStyleId, AbortedEpisode.StyleSelectionReason);
 	}
 	if (IsValid(BossBehaviorTree))
 		RunBehaviorTree(BossBehaviorTree);
@@ -297,9 +302,21 @@ FString AAesirBossAIController::StartBossEpisode(
 FAesirBossEpisodeSummary AAesirBossAIController::EndBossEpisode(
 	EAesirBossEpisodeResult Result)
 {
+	if (auto* Adaptation = GetAdaptationSubsystem())
+	{
+		const auto Profile = Adaptation->EndEncounter(this, Result);
+		if (Profile.IsSet() && IsValid(BossTelemetryComponent))
+			BossTelemetryComponent->SetPlayerProfile(Profile.GetValue());
+	}
 	return IsValid(BossTelemetryComponent)
 		? BossTelemetryComponent->EndEpisode(Result)
 		: FAesirBossEpisodeSummary();
+}
+
+UAesirBossAdaptationSubsystem* AAesirBossAIController::GetAdaptationSubsystem() const
+{
+	const UGameInstance* Instance = GetGameInstance();
+	return Instance ? Instance->GetSubsystem<UAesirBossAdaptationSubsystem>() : nullptr;
 }
 
 void AAesirBossAIController::OnPossess(APawn* InPawn)
@@ -338,12 +355,23 @@ void AAesirBossAIController::StartPossessedBossPolicy()
 		return;
 
 	const bool bUseRL = ShouldUseReinforcementLearningPolicy();
+	APawn* Player = UGameplayStatics::GetPlayerPawn(this, 0);
+	FAesirBossStyleSelection Style;
+	if (auto* Adaptation = GetAdaptationSubsystem(); Adaptation && StartupFlowDirector.IsValid())
+	{
+		Style = Adaptation->SelectStyle();
+		Adaptation->BeginEncounter(this, Player);
+	}
 	if (IsValid(BossTelemetryComponent))
 	{
 		BossTelemetryComponent->StartEpisode(
 			ActivePolicySource,
 			FString());
-		if (!bUseRL)
+		if (bUseRL)
+		{
+			BossTelemetryComponent->SetRequestedStyle(Style.StyleId, Style.Reason);
+		}
+		else
 		{
 			BossTelemetryComponent->SetPolicyIdentifier(
 				BehaviorTreePolicyIdentifier);
@@ -362,8 +390,7 @@ void AAesirBossAIController::StartPossessedBossPolicy()
 		BossPolicyClientComponent->Initialize(
 			this,
 			BossObservationComponent);
-		BossPolicyClientComponent->Start(
-			UGameplayStatics::GetPlayerPawn(this, 0));
+		BossPolicyClientComponent->Start(Player, Style.StyleId);
 	}
 	else if (IsValid(BossBehaviorTree))
 	{
@@ -431,12 +458,7 @@ void AAesirBossAIController::OnUnPossess()
 	bWaitingForLevelStart = false;
 	if (IsValid(BossPolicyClientComponent))
 		BossPolicyClientComponent->Stop();
-	if (IsValid(BossTelemetryComponent) &&
-		BossTelemetryComponent->IsEpisodeActive())
-	{
-		BossTelemetryComponent->EndEpisode(
-			EAesirBossEpisodeResult::Aborted);
-	}
+	EndBossEpisode(EAesirBossEpisodeResult::Aborted);
 	if (IsValid(BossRewardComponent))
 		BossRewardComponent->Shutdown();
 	ResetDecisionDebounce();

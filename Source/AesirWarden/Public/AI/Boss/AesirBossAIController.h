@@ -12,6 +12,7 @@
 class UBehaviorTree;
 class AAesirLevelFlowDirector;
 class UAesirBossActionComponent;
+class UAesirBossAdaptationSubsystem;
 class UAesirBossObservationComponent;
 class UAesirBossPolicyClientComponent;
 class UAesirBossRewardComponent;
@@ -80,6 +81,7 @@ private:
 	void StopPossessedBossPolicy(EAesirBossEpisodeResult Result);
 	void ClearLevelStartBinding();
 	bool ShouldUseReinforcementLearningPolicy() const;
+	UAesirBossAdaptationSubsystem* GetAdaptationSubsystem() const;
 
 	UFUNCTION()
 	void HandleLevelFlowStateChanged(EAesirLevelFlowState PreviousState, EAesirLevelFlowState NewState);

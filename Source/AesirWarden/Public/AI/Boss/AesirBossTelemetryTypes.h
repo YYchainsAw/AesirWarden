@@ -37,6 +37,36 @@ enum class EAesirBossRewardReason : uint8
 };
 
 USTRUCT(BlueprintType)
+struct AESIRWARDEN_API FAesirBossPlayerProfile
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
+	int32 SampleCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
+	float DurationSeconds = 0.0f;
+
+	/** Successful attack starts per second. */
+	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
+	float AttackRate = 0.0f;
+
+	/** Fraction of regularly sampled combat time spent guarding. */
+	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
+	float GuardFraction = 0.0f;
+
+	/** Successful evade starts per second. */
+	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
+	float EvadeRate = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
+	float MeanDistanceCm = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
+	EAesirBossEpisodeResult Result = EAesirBossEpisodeResult::InProgress;
+};
+
+USTRUCT(BlueprintType)
 struct AESIRWARDEN_API FAesirBossRewardEvent
 {
 	GENERATED_BODY()
@@ -100,6 +130,18 @@ struct AESIRWARDEN_API FAesirBossEpisodeSummary
 
 	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
 	FString PolicyIdentifier;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
+	FString RequestedStyleId;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
+	FString StyleId;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
+	FString StyleSelectionReason;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
+	FAesirBossPlayerProfile PlayerProfile;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
 	EAesirBossEpisodeResult Result =
