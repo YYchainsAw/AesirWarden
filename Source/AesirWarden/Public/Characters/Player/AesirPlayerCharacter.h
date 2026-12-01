@@ -110,6 +110,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Aesir|Abilities|Guard Counter")
 	bool TryConsumeGuardCounter(AActor*& OutCounterTarget);
 
+	UFUNCTION(BlueprintCallable, Category = "Aesir|Input")
+	void DoLightAttack();
+
+	UFUNCTION(BlueprintCallable, Category = "Aesir|Input")
+	void DoHeavyAttack();
+
+	UFUNCTION(BlueprintCallable, Category = "Aesir|Input")
+	void DoEvade();
+
+	UFUNCTION(BlueprintPure, Category = "Aesir|Movement")
+	bool IsEvading() const { return EvadeState != EAesirEvadeState::None; }
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

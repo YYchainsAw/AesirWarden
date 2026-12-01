@@ -1509,3 +1509,18 @@ void AAesirPlayerCharacter::EndHitStun()
 		}
 	}
 }
+
+void AAesirPlayerCharacter::DoLightAttack()
+{
+	HandleLightAttackInput();
+}
+
+void AAesirPlayerCharacter::DoHeavyAttack()
+{
+	HandleHeavyAttackInput();
+}
+
+void AAesirPlayerCharacter::DoEvade()
+{
+	HandleEvadeInput();
+}

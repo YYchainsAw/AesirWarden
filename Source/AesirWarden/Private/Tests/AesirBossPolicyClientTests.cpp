@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AI/Boss/AesirBossAIController.h"
+#include "AI/Boss/AesirBossAdaptationSubsystem.h"
 #include "AI/Boss/AesirBossPolicyClientComponent.h"
 #include "AI/Boss/AesirBossTelemetryComponent.h"
 #include "BehaviorTree/BehaviorTree.h"
@@ -54,6 +55,13 @@ struct FBossPolicyClientTestAccess
 	{
 		Client->HandleDecisionResponse(Request, Response, bSucceeded,
 			TEXT("policy-test-request"), 13, FPlatformTime::Seconds());
+	}
+
+	static void RespondToHealth(UAesirBossPolicyClientComponent* Client, const FHttpResponsePtr& Response)
+	{
+		const FHttpRequestPtr Request = FHttpModule::Get().CreateRequest();
+		Client->ActiveRequest = Request;
+		Client->HandleStyleHealth(Request, Response, true);
 	}
 };
 
@@ -208,6 +216,162 @@ struct FFixture
 };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAesirBossStyleSelectionTest,
+	"Aesir.Boss.Adaptation.StyleSelection", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAesirBossStyleSelectionTest::RunTest(const FString& Parameters)
+{
+	FAesirBossPlayerProfile Profile;
+	const auto Select = [&Profile] { return UAesirBossAdaptationSubsystem::SelectStyle(Profile); };
+	TestEqual(TEXT("An empty first profile selects balanced"), Select().StyleId, FString(TEXT("balanced")));
+	Profile.Result = EAesirBossEpisodeResult::BossVictory;
+	Profile.SampleCount = 7;
+	Profile.GuardFraction = 0.80f;
+	TestEqual(TEXT("Insufficient combat samples select balanced"), Select().StyleId, FString(TEXT("balanced")));
+	Profile.SampleCount = 20;
+	TestEqual(TEXT("Sustained guard selects aggressive"), Select().StyleId, FString(TEXT("aggressive")));
+	TestEqual(TEXT("The sustained guard decision is explained"), Select().Reason, FString(TEXT("guard_pressure")));
+	Profile.GuardFraction = 0.14f;
+	Profile.AttackRate = 0.08f;
+	Profile.MeanDistanceCm = 440.0f;
+	TestEqual(TEXT("Measured passive guard selects aggressive"), Select().StyleId, FString(TEXT("aggressive")));
+	TestEqual(TEXT("Measured passive guard reports guard_pressure"), Select().Reason, FString(TEXT("guard_pressure")));
+	Profile.GuardFraction = 0.03f;
+	Profile.AttackRate = 0.35f;
+	Profile.EvadeRate = 0.08f;
+	Profile.MeanDistanceCm = 410.0f;
+	TestEqual(TEXT("Frequent player attacks select defensive"), Select().StyleId, FString(TEXT("defensive")));
+	TestEqual(TEXT("Frequent player attacks report attack_pressure"), Select().Reason, FString(TEXT("attack_pressure")));
+	Profile.GuardFraction = 0.05f;
+	Profile.AttackRate = 0.08f;
+	Profile.EvadeRate = 0.28f;
+	Profile.MeanDistanceCm = 440.0f;
+	TestEqual(TEXT("Evasive spacing selects aggressive"), Select().StyleId, FString(TEXT("aggressive")));
+	TestEqual(TEXT("Evasive spacing reports evasive_spacing"), Select().Reason, FString(TEXT("evasive_spacing")));
+	Profile.GuardFraction = 0.12f;
+	Profile.AttackRate = 0.22f;
+	Profile.EvadeRate = 0.15f;
+	Profile.MeanDistanceCm = 300.0f;
+	TestEqual(TEXT("A mixed completed fight stays balanced"), Select().Reason, FString(TEXT("mixed_profile")));
+	Profile.GuardFraction = 0.80f;
+	Profile.Result = EAesirBossEpisodeResult::Aborted;
+	TestEqual(TEXT("An aborted match cannot influence the next style"), Select().Reason, FString(TEXT("insufficient_profile")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAesirBossStyleModeTest,
+	"Aesir.Boss.Adaptation.StyleModes", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAesirBossStyleModeTest::RunTest(const FString& Parameters)
+{
+	BossPolicyClientTests::FFixture Fixture;
+	BossPolicyClientTests::FFixture Replay;
+	if (!TestTrue(TEXT("Two isolated game instances are ready"), Fixture.bReady && Replay.bReady))
+		return false;
+	UAesirBossAdaptationSubsystem* Selector = Fixture.Instance->GetSubsystem<UAesirBossAdaptationSubsystem>();
+	UAesirBossAdaptationSubsystem* ReplaySelector = Replay.Instance->GetSubsystem<UAesirBossAdaptationSubsystem>();
+	if (!TestNotNull(TEXT("First selector"), Selector) || !TestNotNull(TEXT("Replay selector"), ReplaySelector))
+		return false;
+
+	FAesirBossPlayerProfile GuardProfile;
+	GuardProfile.Result = EAesirBossEpisodeResult::BossVictory;
+	GuardProfile.SampleCount = 20;
+	GuardProfile.GuardFraction = 0.80f;
+	Selector->LatestProfile = GuardProfile;
+	Selector->ConfigureStyleSelection(TEXT(""));
+	const auto DefaultChoice = Selector->BeginEncounter(Fixture.Controller, Fixture.Target, true);
+	TestEqual(TEXT("No mode override uses the rule"), DefaultChoice.Reason, FString(TEXT("guard_pressure")));
+	Selector->EndEncounter(Fixture.Controller, EAesirBossEpisodeResult::Aborted);
+
+	Selector->ConfigureStyleSelection(TEXT("-AesirBossStyleSelection=FixedBalanced"));
+	const auto FixedChoice = Selector->BeginEncounter(Fixture.Controller, Fixture.Target, true);
+	TestEqual(TEXT("Fixed mode uses balanced against a guard profile"), FixedChoice.StyleId, FString(TEXT("balanced")));
+	TestEqual(TEXT("Fixed decision records its mode"), FixedChoice.Reason, FString(TEXT("fixed_balanced")));
+	Selector->EndEncounter(Fixture.Controller, EAesirBossEpisodeResult::Aborted);
+
+	Selector->ConfigureStyleSelection(TEXT("-AesirBossStyleSelection=RuleAdaptive"));
+	TestEqual(TEXT("Explicit RuleAdaptive uses the same profile rule"),
+		Selector->BeginEncounter(Fixture.Controller, Fixture.Target, true).StyleId, DefaultChoice.StyleId);
+	Selector->EndEncounter(Fixture.Controller, EAesirBossEpisodeResult::Aborted);
+
+	const TCHAR* RandomOptions = TEXT("-AesirBossStyleSelection=RandomStyle -AesirBossStyleSeed=893");
+	Selector->ConfigureStyleSelection(RandomOptions);
+	ReplaySelector->ConfigureStyleSelection(RandomOptions);
+	Selector->BeginEncounter(Fixture.Controller, Fixture.Target, false);
+	Selector->EndEncounter(Fixture.Controller, EAesirBossEpisodeResult::Aborted);
+	FRandomStream ExpectedSequence(893);
+	const TCHAR* Styles[] = {TEXT("balanced"), TEXT("aggressive"), TEXT("defensive")};
+	TSet<FString> ObservedStyles;
+	for (int32 Round = 0; Round < 16; ++Round)
+	{
+		const auto Choice = Selector->BeginEncounter(Fixture.Controller, Fixture.Target, true);
+		const auto Repeated = Selector->BeginEncounter(Fixture.Controller, Fixture.Target, true);
+		const auto Replayed = ReplaySelector->BeginEncounter(Replay.Controller, Replay.Target, true);
+		TestEqual(TEXT("Random mode follows its seeded sequence"), Choice.StyleId,
+			FString(Styles[ExpectedSequence.RandRange(0, UE_ARRAY_COUNT(Styles) - 1)]));
+		TestEqual(TEXT("Repeated start reuses the encounter style"), Repeated.StyleId, Choice.StyleId);
+		TestEqual(TEXT("Another game instance replays the same seed"), Replayed.StyleId, Choice.StyleId);
+		TestEqual(TEXT("Random decision records its mode"), Choice.Reason, FString(TEXT("random_style")));
+		ObservedStyles.Add(Choice.StyleId);
+		Selector->EndEncounter(Fixture.Controller, EAesirBossEpisodeResult::Aborted);
+		ReplaySelector->EndEncounter(Replay.Controller, EAesirBossEpisodeResult::Aborted);
+	}
+	TestEqual(TEXT("The random sequence covers the three archive styles"), ObservedStyles.Num(), 3);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAesirBossStyleProtocolTest,
+	"Aesir.Boss.Adaptation.StyleProtocol", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAesirBossStyleProtocolTest::RunTest(const FString& Parameters)
+{
+	using namespace BossPolicyClientTests;
+	AddExpectedMessage(TEXT("Boss policy request failed: reason=style_mismatch"), ELogVerbosity::Warning,
+		EAutomationExpectedMessageFlags::Contains, 2, false);
+	AddExpectedMessage(TEXT("Boss policy request failed: reason=http_failure"), ELogVerbosity::Warning,
+		EAutomationExpectedMessageFlags::Contains, 3, false);
+	AddExpectedMessage(TEXT("Boss RL policy unavailable; activating BT fallback:"), ELogVerbosity::Warning,
+		EAutomationExpectedMessageFlags::Contains, 1, false);
+
+	FFixture Fixture;
+	if (!TestTrue(TEXT("An isolated policy runtime initializes"), Fixture.bReady))
+		return false;
+	Fixture.Client->Start(Fixture.Target, TEXT("defensive"));
+	FBossPolicyClientTestAccess::RespondToHealth(Fixture.Client, MakeShared<FResponse, ESPMode::ThreadSafe>(TEXT("{}")));
+	Fixture.Inject(Serialize(ValidResponse(false)));
+	TestEqual(TEXT("A legacy endpoint uses the balanced model"), Fixture.Telemetry->GetEpisodeSummary().StyleId,
+		FString(TEXT("balanced")));
+
+	Fixture.Client->Start(Fixture.Target, TEXT("aggressive"));
+	Fixture.Telemetry->SetRequestedStyle(TEXT("aggressive"), TEXT("guard_pressure"));
+	FBossPolicyClientTestAccess::RespondToHealth(Fixture.Client, MakeShared<FResponse, ESPMode::ThreadSafe>(
+		TEXT("{\"styles\":{\"aggressive\":{\"loaded\":true}}}")));
+	Fixture.Inject(Serialize(ValidResponse(false)));
+	auto WrongStyle = ValidResponse();
+	WrongStyle->SetStringField(TEXT("style_id"), TEXT("defensive"));
+	Fixture.Inject(Serialize(WrongStyle));
+	TestEqual(TEXT("Omitted and wrong styles cannot satisfy an aggressive request"), Fixture.Failures(), 2);
+	TestEqual(TEXT("Rejected styles do not reach the action executor"), Fixture.Telemetry->GetDecisionRecords().Num(), 0);
+	TestEqual(TEXT("Rejected styles preserve the last validated telemetry"), Fixture.Telemetry->GetEpisodeSummary().StyleId,
+		FString(TEXT("balanced")));
+
+	auto Aggressive = ValidResponse(false);
+	Aggressive->SetStringField(TEXT("style_id"), TEXT("aggressive"));
+	Fixture.Inject(Serialize(Aggressive));
+	TestEqual(TEXT("The requested aggressive style clears the failure streak"), Fixture.Failures(), 0);
+	TestEqual(TEXT("The telemetry records the service's actual style"), Fixture.Telemetry->GetEpisodeSummary().StyleId,
+		FString(TEXT("aggressive")));
+
+	for (int32 Attempt = 0; Attempt < 3; ++Attempt)
+		Fixture.Inject(TEXT("{}"), false, 503);
+	TestTrue(TEXT("A switched policy still falls back to the behavior tree on disconnect"), Fixture.IsFallbackRunning());
+	const auto Fallback = Fixture.Telemetry->GetEpisodeSummary();
+	TestEqual(TEXT("The fallback segment keeps the style selection that led to it"), Fallback.RequestedStyleId,
+		FString(TEXT("aggressive")));
+	TestTrue(TEXT("The fallback segment has no RL model style"), Fallback.StyleId.IsEmpty());
+	return true;
+}
+
 IMPLEMENT_COMPLEX_AUTOMATION_TEST(FAesirBossPolicyClientTest,
 	"Aesir.Boss.PolicyClient", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -268,11 +432,11 @@ bool FAesirBossPolicyClientTest::RunTest(const FString& Parameters)
 	}
 	else if (Parameters == TEXT("InvalidActionsFallback"))
 	{
-		for (double Value : {-1.0, 9.0, 0.25, 1e300, 0.00000001})
+		for (double Value : {-1.0, 6.0, 9.0, 0.25, 1e300, 0.00000001})
 		{
 			Fixture.Client->Start(Fixture.Target);
 			Fixture.Inject(InvalidAction(Value));
-			TestEqual(TEXT("Out-of-range, huge and fractional values count as errors"), Fixture.Failures(), 1);
+			TestEqual(TEXT("Reserved, out-of-range and fractional values count as errors"), Fixture.Failures(), 1);
 			TestEqual(TEXT("Invalid actions never enter the shared executor"), Fixture.Telemetry->GetDecisionRecords().Num(), 0);
 			TestEqual(TEXT("An invalid action cannot change the telemetry model identity"), Fixture.Telemetry->GetEpisodeSummary().PolicyIdentifier, FString(TEXT("original-test-model")));
 		}

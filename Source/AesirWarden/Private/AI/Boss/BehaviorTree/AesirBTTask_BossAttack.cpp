@@ -71,10 +71,43 @@ EBTNodeResult::Type UAesirBTTask_BossAttack::ExecuteTask(UBehaviorTreeComponent&
 		: EBTNodeResult::Succeeded;
 }
 
+EBTNodeResult::Type UAesirBTTask_BossAttack::AbortTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory)
+{
+	AAesirBossAIController* BossController =
+		Cast<AAesirBossAIController>(OwnerComp.GetAIOwner());
+	UAesirBossActionComponent* ActionComponent = BossController
+		? BossController->GetBossActionComponent()
+		: nullptr;
+
+	if (!IsValid(ActionComponent) || !ActionComponent->IsActionActive(Action))
+	{
+		return EBTNodeResult::Aborted;
+	}
+
+	const AAesirEnemyCharacter* BossCharacter =
+		Cast<AAesirEnemyCharacter>(BossController->GetPawn());
+	const bool bForceCancel = Action == EAesirBossAction::Pursue ||
+		(IsValid(BossCharacter) &&
+		 (BossCharacter->IsDead() || BossCharacter->IsStunned()));
+
+	if (bForceCancel)
+	{
+		ActionComponent->CancelAction(Action);
+		return EBTNodeResult::Aborted;
+	}
+
+	// Preserve attack/action commitment; TickTask finishes the latent abort
+	// once the active GAS ability ends.
+	return EBTNodeResult::InProgress;
+}
+
 void UAesirBTTask_BossAttack::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, float DeltaSeconds)
 {
 	Super::TickTask(OwnerComp, NodeMemory, DeltaSeconds);
-	
+
+	const bool bAborting =
+		OwnerComp.GetTaskStatus(this) == EBTTaskStatus::Aborting;
+
 	AAesirBossAIController* BossController =
 		Cast<AAesirBossAIController>(OwnerComp.GetAIOwner());
 	UAesirBossActionComponent* ActionComponent = BossController
@@ -84,10 +117,26 @@ void UAesirBTTask_BossAttack::TickTask(UBehaviorTreeComponent& OwnerComp, uint8*
 	if (!IsValid(ActionComponent) ||
 		!IsValid(ActionComponent->GetAvatar()))
 	{
-		FinishLatentTask(OwnerComp, EBTNodeResult::Failed);
+		if (bAborting)
+		{
+			FinishLatentAbort(OwnerComp);
+		}
+		else
+		{
+			FinishLatentTask(OwnerComp, EBTNodeResult::Failed);
+		}
 		return;
 	}
 
 	if (!ActionComponent->IsActionActive(Action))
-		FinishLatentTask(OwnerComp, EBTNodeResult::Succeeded);
+	{
+		if (bAborting)
+		{
+			FinishLatentAbort(OwnerComp);
+		}
+		else
+		{
+			FinishLatentTask(OwnerComp, EBTNodeResult::Succeeded);
+		}
+	}
 }

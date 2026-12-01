@@ -24,6 +24,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Aesir|AI|Boss|Telemetry")
 	void SetPolicyIdentifier(const FString& PolicyIdentifier);
+	void SetRequestedStyle(const FString& StyleId, const FString& Reason);
+	void SetPolicyStyle(const FString& StyleId);
+	void SetPlayerProfile(const FAesirBossPlayerProfile& Profile);
 
 	UFUNCTION(BlueprintCallable, Category = "Aesir|AI|Boss|Telemetry")
 	bool AddRewardToLatestDecision(

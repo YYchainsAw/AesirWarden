@@ -15,6 +15,8 @@
 #include "Interfaces/IHttpRequest.h"
 #include "Interfaces/IHttpResponse.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Services/Boss/AesirBossProcessSubsystem.h"
@@ -33,10 +35,12 @@ void UAesirBossPolicyClientComponent::Initialize(
 	ObservationComponent = InObservationComponent;
 }
 
-void UAesirBossPolicyClientComponent::Start(AActor* InitialTarget)
+void UAesirBossPolicyClientComponent::Start(AActor* InitialTarget, const FString& StyleId)
 {
 	Stop();
 	TargetActor = InitialTarget;
+	RequestedStyleId = StyleId;
+	ActiveStyleId = RequestedStyleId == TEXT("balanced") ? RequestedStyleId : FString();
 	ConsecutiveFailures = 0;
 	bRunning = true;
 	if (UAesirBossProcessSubsystem* Host = GetProcessHost(); Host && Host->IsEnabled() &&
@@ -71,6 +75,8 @@ void UAesirBossPolicyClientComponent::Stop()
 	}
 	TargetActor = nullptr;
 	PendingObservation = FAesirBossObservation();
+	RequestedStyleId.Reset();
+	ActiveStyleId.Reset();
 }
 
 void UAesirBossPolicyClientComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -90,6 +96,47 @@ bool UAesirBossPolicyClientComponent::IsRunning() const
 	return bRunning;
 }
 
+FString UAesirBossPolicyClientComponent::ResolveUnmanagedServiceBaseUrl() const
+{
+	FString OverrideUrl;
+	if (FParse::Value(FCommandLine::Get(), TEXT("AesirBossServiceUrl="), OverrideUrl))
+	{
+		OverrideUrl.TrimStartAndEndInline();
+		const FString LoopbackPrefix(TEXT("http://127.0.0.1:"));
+		if (OverrideUrl.StartsWith(LoopbackPrefix))
+		{
+			const FString PortText = OverrideUrl.Mid(LoopbackPrefix.Len());
+			bool bDigitsOnly = !PortText.IsEmpty() && PortText.Len() <= 5;
+			for (const TCHAR Ch : PortText)
+			{
+				if (Ch < TEXT('0') || Ch > TEXT('9'))
+				{
+					bDigitsOnly = false;
+					break;
+				}
+			}
+			const int32 ParsedPort = bDigitsOnly ? FCString::Atoi(*PortText) : 0;
+			if (ParsedPort >= 1 && ParsedPort <= 65535)
+			{
+				return OverrideUrl;
+			}
+		}
+	}
+	return ServiceBaseUrl;
+}
+
+float UAesirBossPolicyClientComponent::ResolveRequestTimeoutSeconds() const
+{
+	float OverrideTimeout = 0.0f;
+	if (FParse::Value(FCommandLine::Get(), TEXT("AesirBossRequestTimeout="), OverrideTimeout) &&
+		FMath::IsFinite(OverrideTimeout) &&
+		OverrideTimeout >= 0.05f && OverrideTimeout <= 2.0f)
+	{
+		return OverrideTimeout;
+	}
+	return RequestTimeoutSeconds;
+}
+
 void UAesirBossPolicyClientComponent::RequestDecision()
 {
 	if (!bRunning || ActiveRequest.IsValid() ||
@@ -98,7 +145,7 @@ void UAesirBossPolicyClientComponent::RequestDecision()
 		return;
 	}
 
-	FString DecisionBaseUrl = ServiceBaseUrl;
+	FString DecisionBaseUrl = ResolveUnmanagedServiceBaseUrl();
 	if (UAesirBossProcessSubsystem* Host = GetProcessHost(); Host && Host->IsEnabled())
 	{
 		if (Host->GetState() == EAesirBossProcessState::Starting) return;
@@ -109,6 +156,13 @@ void UAesirBossPolicyClientComponent::RequestDecision()
 			return;
 		}
 		DecisionBaseUrl = Host->GetServiceBaseUrl();
+		if (ActiveStyleId.IsEmpty())
+			ActiveStyleId = Host->SupportsStyle(RequestedStyleId) ? RequestedStyleId : TEXT("balanced");
+	}
+	else if (ActiveStyleId.IsEmpty())
+	{
+		RequestStyleHealth(DecisionBaseUrl);
+		return;
 	}
 
 	AActor* Target = ResolveTarget();
@@ -145,6 +199,8 @@ void UAesirBossPolicyClientComponent::RequestDecision()
 		FAesirBossObservation::CurrentSchemaVersion);
 	Root->SetNumberField(TEXT("sequence"), Observation.Sequence);
 	Root->SetArrayField(TEXT("observation"), ObservationValues);
+	if (ActiveStyleId != TEXT("balanced"))
+		Root->SetStringField(TEXT("style_id"), ActiveStyleId);
 
 	FString Body;
 	const TSharedRef<TJsonWriter<>> Writer =
@@ -156,7 +212,7 @@ void UAesirBossPolicyClientComponent::RequestDecision()
 	Request->SetURL(
 		DecisionBaseUrl + TEXT("/v1/boss/policy/decide"));
 	Request->SetVerb(TEXT("POST"));
-	Request->SetTimeout(RequestTimeoutSeconds);
+	Request->SetTimeout(ResolveRequestTimeoutSeconds());
 	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
 	Request->SetContentAsString(Body);
 
@@ -174,6 +230,49 @@ void UAesirBossPolicyClientComponent::RequestDecision()
 		ActiveRequest.Reset();
 		RegisterFailure(TEXT("request_not_started"));
 	}
+}
+
+void UAesirBossPolicyClientComponent::RequestStyleHealth(const FString& BaseUrl)
+{
+	const auto Request = FHttpModule::Get().CreateRequest();
+	Request->SetURL(BaseUrl + TEXT("/health"));
+	Request->SetVerb(TEXT("GET"));
+	Request->SetTimeout(ResolveRequestTimeoutSeconds());
+	Request->OnProcessRequestComplete().BindUObject(this, &ThisClass::HandleStyleHealth);
+	ActiveRequest = Request;
+	if (!Request->ProcessRequest())
+	{
+		ActiveRequest.Reset();
+		RegisterFailure(TEXT("style_health_not_started"));
+	}
+}
+
+void UAesirBossPolicyClientComponent::HandleStyleHealth(
+	FHttpRequestPtr Request, FHttpResponsePtr Response, bool bSucceeded)
+{
+	if (ActiveRequest != Request)
+		return;
+	ActiveRequest.Reset();
+	if (!bRunning)
+		return;
+
+	TSharedPtr<FJsonObject> Root;
+	if (!bSucceeded || !Response.IsValid() || Response->GetResponseCode() != 200 ||
+		!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response->GetContentAsString()), Root) ||
+		!Root.IsValid())
+	{
+		RegisterFailure(TEXT("style_health_unavailable"));
+		return;
+	}
+
+	const TSharedPtr<FJsonObject>* Styles = nullptr;
+	const TSharedPtr<FJsonObject>* Style = nullptr;
+	bool bLoaded = false;
+	const bool bSupported = Root->TryGetObjectField(TEXT("styles"), Styles) &&
+		(*Styles)->TryGetObjectField(RequestedStyleId, Style) &&
+		(*Style)->HasTypedField<EJson::Boolean>(TEXT("loaded")) &&
+		(*Style)->TryGetBoolField(TEXT("loaded"), bLoaded) && bLoaded;
+	ActiveStyleId = bSupported ? RequestedStyleId : TEXT("balanced");
 }
 
 void UAesirBossPolicyClientComponent::HandleDecisionResponse(
@@ -247,6 +346,16 @@ void UAesirBossPolicyClientComponent::HandleDecisionResponse(
 		return;
 	}
 
+	FString ResponseStyleId = TEXT("balanced");
+	if ((Root->HasField(TEXT("style_id")) &&
+		(!Root->HasTypedField<EJson::String>(TEXT("style_id")) ||
+		 !Root->TryGetStringField(TEXT("style_id"), ResponseStyleId))) ||
+		!ResponseStyleId.Equals(ActiveStyleId, ESearchCase::CaseSensitive))
+	{
+		RegisterFailure(TEXT("style_mismatch"));
+		return;
+	}
+
 	int32 ActionId = INDEX_NONE;
 	if (bActionable)
 	{
@@ -263,6 +372,7 @@ void UAesirBossPolicyClientComponent::HandleDecisionResponse(
 		if (!FMath::IsFinite(ActionValue) ||
 			ActionValue < static_cast<int32>(EAesirBossAction::LightAttack) ||
 			ActionValue > static_cast<int32>(EAesirBossAction::UnblockableAreaSkill) ||
+			ActionValue == static_cast<int32>(EAesirBossAction::UseAbility) ||
 			FMath::FloorToDouble(ActionValue) != ActionValue)
 		{
 			RegisterFailure(TEXT("invalid_action"));
@@ -291,7 +401,7 @@ void UAesirBossPolicyClientComponent::HandleDecisionResponse(
 		FString ReleaseId, ModelSha256;
 		if (!Root->TryGetStringField(TEXT("release_id"), ReleaseId) ||
 			!Root->TryGetStringField(TEXT("model_sha256"), ModelSha256) ||
-			!Host->MatchesModel(ModelId, ReleaseId, ModelSha256))
+			!Host->MatchesModel(ResponseStyleId, ModelId, ReleaseId, ModelSha256))
 		{
 			RegisterFailure(TEXT("local_model_identity_mismatch"));
 			return;
@@ -307,6 +417,7 @@ void UAesirBossPolicyClientComponent::HandleDecisionResponse(
 		Controller->GetBossTelemetryComponent())
 	{
 		Telemetry->SetPolicyIdentifier(ModelId);
+		Telemetry->SetPolicyStyle(ResponseStyleId);
 	}
 	if (!bActionable)
 		return;

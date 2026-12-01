@@ -52,6 +52,22 @@ TSharedPtr<FJsonObject> BuildSummaryJson(
 	Json->SetStringField(
 		TEXT("policy_identifier"),
 		Summary.PolicyIdentifier);
+	Json->SetStringField(TEXT("requested_style_id"), Summary.RequestedStyleId);
+	Json->SetStringField(TEXT("style_id"), Summary.StyleId);
+	Json->SetStringField(TEXT("style_selection_reason"), Summary.StyleSelectionReason);
+	if (Summary.PlayerProfile.Result != EAesirBossEpisodeResult::InProgress)
+	{
+		const FAesirBossPlayerProfile& Profile = Summary.PlayerProfile;
+		auto ProfileJson = MakeShared<FJsonObject>();
+		ProfileJson->SetNumberField(TEXT("sample_count"), Profile.SampleCount);
+		ProfileJson->SetNumberField(TEXT("duration_seconds"), Profile.DurationSeconds);
+		ProfileJson->SetNumberField(TEXT("attack_rate"), Profile.AttackRate);
+		ProfileJson->SetNumberField(TEXT("guard_fraction"), Profile.GuardFraction);
+		ProfileJson->SetNumberField(TEXT("evade_rate"), Profile.EvadeRate);
+		ProfileJson->SetNumberField(TEXT("mean_distance_cm"), Profile.MeanDistanceCm);
+		ProfileJson->SetStringField(TEXT("result"), GetEpisodeResultName(Profile.Result));
+		Json->SetObjectField(TEXT("player_profile"), ProfileJson);
+	}
 	Json->SetStringField(
 		TEXT("result"),
 		GetEpisodeResultName(Summary.Result));
@@ -109,6 +125,10 @@ TSharedPtr<FJsonObject> BuildDecisionJson(
 	Json->SetStringField(
 		TEXT("action"),
 		GetActionName(Record.Outcome.Action));
+	if (Record.PolicyRequestedAction.IsSet())
+	{
+		Json->SetNumberField(TEXT("policy_requested_action_id"), static_cast<uint8>(Record.PolicyRequestedAction.GetValue()));
+	}
 	Json->SetStringField(
 		TEXT("action_result"),
 		GetActionResultName(Record.Outcome.Result));
@@ -193,6 +213,27 @@ void UAesirBossTelemetryComponent::SetPolicyIdentifier(
 	{
 		EpisodeSummary.PolicyIdentifier = PolicyIdentifier;
 	}
+}
+
+void UAesirBossTelemetryComponent::SetRequestedStyle(const FString& StyleId, const FString& Reason)
+{
+	if (bEpisodeActive)
+	{
+		EpisodeSummary.RequestedStyleId = StyleId;
+		EpisodeSummary.StyleSelectionReason = Reason;
+	}
+}
+
+void UAesirBossTelemetryComponent::SetPolicyStyle(const FString& StyleId)
+{
+	if (bEpisodeActive)
+		EpisodeSummary.StyleId = StyleId;
+}
+
+void UAesirBossTelemetryComponent::SetPlayerProfile(const FAesirBossPlayerProfile& Profile)
+{
+	if (bEpisodeActive)
+		EpisodeSummary.PlayerProfile = Profile;
 }
 
 bool UAesirBossTelemetryComponent::AddRewardToLatestDecision(

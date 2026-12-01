@@ -74,10 +74,10 @@ void UAesirBossProcessSubsystem::Start()
 	UE_LOG(LogAesirWarden, Display, TEXT("Boss process validating: executable=%s"), *Path);
 	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [WeakThis, LaunchGeneration, Path, ExeHash, ManifestHash]()
 	{
-		AesirBossRuntime::FIdentity Identity;
+		TMap<FString, AesirBossRuntime::FIdentity> Identities;
 		FString Error;
-		const bool bValid = AesirBossRuntime::ValidateBundle(Path, ExeHash, ManifestHash, Identity, Error);
-		AsyncTask(ENamedThreads::GameThread, [WeakThis, LaunchGeneration, bValid, Identity, Error]()
+		const bool bValid = AesirBossRuntime::ValidateBundle(Path, ExeHash, ManifestHash, Identities, Error);
+		AsyncTask(ENamedThreads::GameThread, [WeakThis, LaunchGeneration, bValid, Identities = MoveTemp(Identities), Error]()
 		{
 			ThisClass* Host = WeakThis.Get();
 			if (!Host || Host->bDeinitializing || Host->Generation != LaunchGeneration ||
@@ -87,11 +87,17 @@ void UAesirBossProcessSubsystem::Start()
 				Host->Fail(Error);
 				return;
 			}
-			Host->ModelId = Identity.ModelId;
-			Host->ModelSha256 = Identity.ModelSha256;
-			Host->ReleaseId = Identity.ReleaseId;
-			Host->SimulationRevision = Identity.SimulationRevision;
-			Host->RewardRevision = Identity.RewardRevision;
+			const auto& Balanced = Identities.FindChecked(TEXT("balanced"));
+			Host->ModelId = Balanced.ModelId;
+			Host->ModelSha256 = Balanced.ModelSha256;
+			Host->ReleaseId = Balanced.ReleaseId;
+			Host->SimulationRevision = Balanced.SimulationRevision;
+			Host->RewardRevision = Balanced.RewardRevision;
+			Host->StyleIdentities.Reset();
+			for (const auto& [StyleId, Identity] : Identities)
+			{
+				Host->StyleIdentities.Add(StyleId, FStyleIdentity{Identity.ModelId, Identity.ReleaseId, Identity.ModelSha256});
+			}
 			Host->LaunchProcess();
 		});
 	});
@@ -208,6 +214,30 @@ void UAesirBossProcessSubsystem::HandleReadiness(
 		Fail(TEXT("health_identity_mismatch"));
 		return;
 	}
+	if (StyleIdentities.Num() > 1)
+	{
+		const TSharedPtr<FJsonObject>* Styles = nullptr;
+		if (!Root->TryGetObjectField(TEXT("styles"), Styles) || (*Styles)->Values.Num() != StyleIdentities.Num())
+		{
+			Fail(TEXT("health_style_archive_mismatch"));
+			return;
+		}
+		for (const auto& [StyleId, Identity] : StyleIdentities)
+		{
+			const TSharedPtr<FJsonObject>* Style = nullptr;
+			FString StyleModelId, StyleReleaseId, StyleSha256;
+			bool bStyleLoaded = false;
+			if (!(*Styles)->TryGetObjectField(StyleId, Style) ||
+				!(*Style)->TryGetStringField(TEXT("model_id"), StyleModelId) || StyleModelId != Identity.ModelId ||
+				!(*Style)->TryGetStringField(TEXT("release_id"), StyleReleaseId) || StyleReleaseId != Identity.ReleaseId ||
+				!(*Style)->TryGetStringField(TEXT("model_sha256"), StyleSha256) || StyleSha256 != Identity.ModelSha256 ||
+				!(*Style)->TryGetBoolField(TEXT("loaded"), bStyleLoaded) || !bStyleLoaded)
+			{
+				Fail(TEXT("health_style_identity_mismatch"));
+				return;
+			}
+		}
+	}
 	State = EAesirBossProcessState::Ready;
 	UE_LOG(LogAesirWarden, Display, TEXT("Boss process ready: pid=%u release=%s model=%s sha256=%s startup_seconds=%.2f"),
 		OwnedProcessId, *ReleaseId, *ModelId, *ModelSha256, FPlatformTime::Seconds() - StartedAt);
@@ -272,8 +302,15 @@ FString UAesirBossProcessSubsystem::GetServiceBaseUrl() const
 	return FString::Printf(TEXT("http://127.0.0.1:%d"), Port);
 }
 
-bool UAesirBossProcessSubsystem::MatchesModel(
-	const FString& InModelId, const FString& InReleaseId, const FString& InModelSha256) const
+bool UAesirBossProcessSubsystem::SupportsStyle(const FString& StyleId) const
 {
-	return IsReady() && ModelId == InModelId && ReleaseId == InReleaseId && ModelSha256 == InModelSha256;
+	return IsReady() && StyleIdentities.Contains(StyleId);
+}
+
+bool UAesirBossProcessSubsystem::MatchesModel(const FString& StyleId, const FString& InModelId,
+	const FString& InReleaseId, const FString& InModelSha256) const
+{
+	const FStyleIdentity* Identity = StyleIdentities.Find(StyleId);
+	return IsReady() && Identity && Identity->ModelId == InModelId && Identity->ReleaseId == InReleaseId &&
+		Identity->ModelSha256 == InModelSha256;
 }

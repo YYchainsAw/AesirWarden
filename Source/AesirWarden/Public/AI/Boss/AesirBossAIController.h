@@ -12,6 +12,7 @@
 class UBehaviorTree;
 class AAesirLevelFlowDirector;
 class UAesirBossActionComponent;
+class UAesirBossAdaptationSubsystem;
 class UAesirBossObservationComponent;
 class UAesirBossPolicyClientComponent;
 class UAesirBossRewardComponent;
@@ -79,6 +80,8 @@ private:
 	void StartPossessedBossPolicy();
 	void StopPossessedBossPolicy(EAesirBossEpisodeResult Result);
 	void ClearLevelStartBinding();
+	bool ShouldUseReinforcementLearningPolicy() const;
+	UAesirBossAdaptationSubsystem* GetAdaptationSubsystem() const;
 
 	UFUNCTION()
 	void HandleLevelFlowStateChanged(EAesirLevelFlowState PreviousState, EAesirLevelFlowState NewState);
@@ -94,7 +97,8 @@ private:
 		EAesirBossAction Action,
 		AActor* Target,
 		float PolicyEvaluationMilliseconds,
-		const FAesirBossObservation& Observation);
+		const FAesirBossObservation& Observation,
+		TOptional<EAesirBossAction> PolicyRequestedAction = {});
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly,
 		Category = "Aesir|AI|Boss",

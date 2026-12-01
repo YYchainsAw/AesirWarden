@@ -58,6 +58,29 @@ FAesirBossActionOutcome UAesirBossActionComponent::TryExecuteAction(
 	return Resolve(EAesirBossActionResult::Accepted);
 }
 
+bool UAesirBossActionComponent::CancelAction(
+	EAesirBossAction Action)
+{
+	const TSubclassOf<UGameplayAbility>* AbilityClass =
+		ActionAbilities.Find(Action);
+	UAbilitySystemComponent* AbilitySystem = ResolveAbilitySystem();
+
+	if (!AbilityClass || !AbilityClass->Get() || !IsValid(AbilitySystem))
+	{
+		return false;
+	}
+
+	FGameplayAbilitySpec* AbilitySpec =
+		AbilitySystem->FindAbilitySpecFromClass(*AbilityClass);
+	if (!AbilitySpec || !AbilitySpec->IsActive())
+	{
+		return false;
+	}
+
+	AbilitySystem->CancelAbilityHandle(AbilitySpec->Handle);
+	return true;
+}
+
 bool UAesirBossActionComponent::CanExecuteAction(
 	EAesirBossAction Action,
 	AActor* Target) const
@@ -110,7 +133,6 @@ bool UAesirBossActionComponent::ActionRequiresTarget(
 		Action == EAesirBossAction::HeavyAttack ||
 		Action == EAesirBossAction::Pursue ||
 		Action == EAesirBossAction::Disengage ||
-		Action == EAesirBossAction::UseAbility ||
 		Action == EAesirBossAction::GapCloserSkill ||
 		Action == EAesirBossAction::UnblockableAreaSkill;
 }
@@ -125,6 +147,10 @@ EAesirBossActionResult UAesirBossActionComponent::ValidateAction(
 
 	if (!ControlledAvatar->HasAuthority())
 		return EAesirBossActionResult::NotAuthority;
+
+	// Schema v4 reserves action 6 without enabling it for any style.
+	if (Action == EAesirBossAction::UseAbility)
+		return EAesirBossActionResult::NotConfigured;
 
 	if (ActionRequiresTarget(Action) && !IsValid(Target))
 		return EAesirBossActionResult::InvalidTarget;
@@ -168,6 +194,14 @@ EAesirBossActionResult UAesirBossActionComponent::ValidateAction(
 			AbilitySystem->AbilityActorInfo.Get()))
 	{
 		return EAesirBossActionResult::BlockedByGAS;
+	}
+
+	if (Action == EAesirBossAction::Pursue && IsValid(Target))
+	{
+		if (FVector::Dist2D(ControlledAvatar->GetActorLocation(), Target->GetActorLocation()) <= 200.0f)
+		{
+			return EAesirBossActionResult::BlockedByGAS;
+		}
 	}
 
 	return EAesirBossActionResult::Accepted;

@@ -15,6 +15,7 @@
 #include "Combat/AesirHealthComponent.h"
 #include "Combat/AesirPoiseComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "MotionWarpingComponent.h"
 
@@ -44,6 +45,13 @@ AAesirEnemyCharacter::AAesirEnemyCharacter()
 	PoiseComponent =
 		CreateDefaultSubobject<UAesirPoiseComponent>(TEXT("PoiseComponent"));
 	
+	// Weapon traces read socket transforms; keep bones fresh when offscreen.
+	if (USkeletalMeshComponent* CharacterMesh = GetMesh())
+	{
+		CharacterMesh->VisibilityBasedAnimTickOption =
+			EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	}
+
 	bUseControllerRotationYaw = false;
 
 	GetCharacterMovement()->bOrientRotationToMovement = false;

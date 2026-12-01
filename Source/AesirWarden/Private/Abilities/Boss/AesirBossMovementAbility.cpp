@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "NavigationData.h"
 #include "TimerManager.h"
 
 UAesirBossMovementAbility::UAesirBossMovementAbility()
@@ -72,12 +73,12 @@ void UAesirBossMovementAbility::ActivateAbility(
 
 	BossController->StopMovement();
 	BossController->BeginActionFacing(TargetActor);
-	BossController->ReceiveMoveCompleted.AddUniqueDynamic(
-		this,
-		&UAesirBossMovementAbility::HandleMoveCompleted);
 	ApplyMovementSpeed();
 	SetMovementState(true);
 
+	// Bind ReceiveMoveCompleted only after StartMovement succeeds, because a
+	// failed NavMesh MoveTo triggers RequestMoveWithImmediateFinish(Invalid)
+	// synchronously before the direct-path fallback can run.
 	const EPathFollowingRequestResult::Type MoveResult =
 		StartMovement(TargetActor);
 
@@ -92,6 +93,10 @@ void UAesirBossMovementAbility::ActivateAbility(
 		K2_EndAbility();
 		return;
 	}
+
+	BossController->ReceiveMoveCompleted.AddUniqueDynamic(
+		this,
+		&UAesirBossMovementAbility::HandleMoveCompleted);
 
 	if (UWorld* World = GetWorld())
 	{
@@ -188,42 +193,98 @@ UAesirBossMovementAbility::StartMovement(AActor* TargetActor)
 		return EPathFollowingRequestResult::Failed;
 	}
 
-	if (MovementAction == EAesirBossAction::Pursue)
+	const bool bIsPursue = MovementAction == EAesirBossAction::Pursue;
+	const float AcceptanceRadius = bIsPursue
+		? PursueAcceptanceRadius
+		: DisengageAcceptanceRadius;
+
+	FVector GoalLocation = TargetActor->GetActorLocation();
+	EPathFollowingRequestResult::Type MoveResult =
+		EPathFollowingRequestResult::Failed;
+
+	if (bIsPursue)
 	{
-		return ActiveController->MoveToActor(
+		MoveResult = ActiveController->MoveToActor(
 			TargetActor,
-			PursueAcceptanceRadius,
+			AcceptanceRadius,
 			false,
 			true,
 			true,
 			nullptr,
 			true);
 	}
-
-	FVector AwayDirection =
-		ActiveCharacter->GetActorLocation() -
-		TargetActor->GetActorLocation();
-	AwayDirection.Z = 0.0f;
-
-	if (!AwayDirection.Normalize())
+	else
 	{
-		AwayDirection =
-			-ActiveCharacter->GetActorForwardVector();
+		FVector AwayDirection =
+			ActiveCharacter->GetActorLocation() -
+			TargetActor->GetActorLocation();
+		AwayDirection.Z = 0.0f;
+
+		if (!AwayDirection.Normalize())
+		{
+			AwayDirection =
+				-ActiveCharacter->GetActorForwardVector();
+		}
+
+		GoalLocation =
+			ActiveCharacter->GetActorLocation() +
+			AwayDirection * DisengageDistance;
+
+		MoveResult = ActiveController->MoveToLocation(
+			GoalLocation,
+			AcceptanceRadius,
+			false,
+			true,
+			true,
+			true,
+			nullptr,
+			true);
 	}
 
-	const FVector Destination =
-		ActiveCharacter->GetActorLocation() +
-		AwayDirection * DisengageDistance;
+	if (MoveResult != EPathFollowingRequestResult::Failed)
+	{
+		return MoveResult;
+	}
 
-	return ActiveController->MoveToLocation(
-		Destination,
-		DisengageAcceptanceRadius,
-		false,
-		true,
-		true,
-		true,
-		nullptr,
-		true);
+	UPathFollowingComponent* Following =
+		ActiveController->GetPathFollowingComponent();
+	if (!IsValid(Following))
+	{
+		return EPathFollowingRequestResult::Failed;
+	}
+
+	if (bIsPursue && !ActiveController->LineOfSightTo(TargetActor))
+	{
+		return EPathFollowingRequestResult::Failed;
+	}
+
+	if (FVector::Dist2D(
+		ActiveCharacter->GetActorLocation(),
+		GoalLocation) <= AcceptanceRadius)
+	{
+		return EPathFollowingRequestResult::AlreadyAtGoal;
+	}
+
+	// Maps without a RecastNavMesh fail MoveToActor/MoveToLocation; fall back
+	// to a direct 2-point path submitted to PathFollowingComponent.
+	const TArray<FVector> Points = {
+		ActiveCharacter->GetActorLocation(),
+		GoalLocation
+	};
+	FNavPathSharedPtr DirectPath =
+		MakeShared<FNavigationPath, ESPMode::ThreadSafe>(Points);
+	FAIMoveRequest DirectMove = bIsPursue
+		? FAIMoveRequest(TargetActor)
+		: FAIMoveRequest(GoalLocation);
+	DirectMove.SetUsePathfinding(false);
+	DirectMove.SetAcceptanceRadius(AcceptanceRadius);
+	DirectMove.SetReachTestIncludesAgentRadius(false);
+	DirectMove.SetReachTestIncludesGoalRadius(false);
+	DirectMove.SetCanStrafe(true);
+
+	return Following->RequestMove(DirectMove, DirectPath).IsValid()
+		? EPathFollowingRequestResult::RequestSuccessful
+		: EPathFollowingRequestResult::Failed;
 }
 
 void UAesirBossMovementAbility::ApplyMovementSpeed()

@@ -46,9 +46,18 @@ public:
 
 	bool IsEnabled() const { return bEnabled; }
 	bool IsReady() const { return State == EAesirBossProcessState::Ready; }
-	bool MatchesModel(const FString& InModelId, const FString& InReleaseId, const FString& InModelSha256) const;
+	bool SupportsStyle(const FString& StyleId) const;
+	bool MatchesModel(const FString& StyleId, const FString& ModelId, const FString& ReleaseId,
+		const FString& ModelSha256) const;
 
 private:
+	struct FStyleIdentity
+	{
+		FString ModelId;
+		FString ReleaseId;
+		FString ModelSha256;
+	};
+
 	bool Tick(float DeltaSeconds);
 	void LaunchProcess();
 	void PollReadiness();
@@ -68,6 +77,7 @@ private:
 	FString ModelSha256;
 	FString SimulationRevision;
 	FString RewardRevision;
+	TMap<FString, FStyleIdentity> StyleIdentities;
 	FString FailureReason;
 	FString ProcessLogPath;
 	int32 Port = 8012;

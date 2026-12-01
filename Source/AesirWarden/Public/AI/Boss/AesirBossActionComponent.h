@@ -25,6 +25,8 @@ public:
 		EAesirBossAction Action,
 		AActor* Target);
 
+	bool CancelAction(EAesirBossAction Action);
+
 	/** Performs the same legality checks as execution without activating an ability. */
 	UFUNCTION(BlueprintPure, Category = "Aesir|AI|Boss")
 	bool CanExecuteAction(

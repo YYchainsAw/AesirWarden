@@ -195,6 +195,9 @@ void UAesirCombatComponent::PerformAttackTrace(const FVector& CurrentTraceStart,
 		break;
 	}
 	
+	// Motion sweeps per blade sample, plus one sweep along the current blade
+	// so zero-motion or single-frame windows still test the active weapon.
+	TArray<TPair<FVector, FVector>, TInlineAllocator<16>> Segments;
 	for (int32 SampleIndex = 0;
 		 SampleIndex < TraceSampleCount;
 		 ++SampleIndex)
@@ -203,11 +206,16 @@ void UAesirCombatComponent::PerformAttackTrace(const FVector& CurrentTraceStart,
 			static_cast<float>(SampleIndex) /
 			static_cast<float>(TraceSampleCount - 1);
 
-		const FVector PreviousSample = FMath::Lerp(
-			PreviousTraceStart, PreviousTraceEnd, Alpha);
+		Segments.Emplace(
+			FMath::Lerp(PreviousTraceStart, PreviousTraceEnd, Alpha),
+			FMath::Lerp(CurrentTraceStart, CurrentTraceEnd, Alpha));
+	}
+	Segments.Emplace(CurrentTraceStart, CurrentTraceEnd);
 
-		const FVector CurrentSample = FMath::Lerp(
-			CurrentTraceStart, CurrentTraceEnd, Alpha);
+	for (const TPair<FVector, FVector>& Segment : Segments)
+	{
+		const FVector& PreviousSample = Segment.Key;
+		const FVector& CurrentSample = Segment.Value;
 
 		TArray<FHitResult> HitResults;
 
@@ -1056,6 +1064,21 @@ void UAesirCombatComponent::EndAttackTrace()
 	if (!bAttackTraceActive)
 	{
 		return;
+	}
+
+	// Close the window with a final sweep: at low frame rates a whole
+	// BranchingPoint window can begin and end before TickComponent runs.
+	if (IsValid(WeaponMesh) &&
+		WeaponMesh->DoesSocketExist(TraceStartSocketName) &&
+		WeaponMesh->DoesSocketExist(TraceEndSocketName))
+	{
+		const FVector CurrentTraceStart =
+			WeaponMesh->GetSocketLocation(TraceStartSocketName);
+		const FVector CurrentTraceEnd =
+			WeaponMesh->GetSocketLocation(TraceEndSocketName);
+		PerformAttackTrace(CurrentTraceStart, CurrentTraceEnd);
+		PreviousTraceStart = CurrentTraceStart;
+		PreviousTraceEnd = CurrentTraceEnd;
 	}
 
 	bAttackTraceActive = false;
