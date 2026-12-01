@@ -35,10 +35,17 @@ from verify_boss_rl_main import (
 ENGINE_DEFAULT = Path("D:/Program Files/Epic/UE_5.9")
 MODES = ("FixedBalanced", "RandomStyle", "RuleAdaptive")
 STYLES = ("balanced", "aggressive", "defensive")
-SCENARIOS = {
-    "stable": ("SparAggressive", "SparAggressive"),
-    "changed": ("SparAggressive", "SparDefensive"),
+SCENARIO_SETS = {
+    2: {
+        "stable": ("SparAggressive", "SparAggressive"),
+        "changed": ("SparAggressive", "SparDefensive"),
+    },
+    3: {
+        "stable": ("SparAggressive", "SparAggressive", "SparAggressive"),
+        "changed": ("SparAggressive", "SparDefensive", "SparDefensive"),
+    },
 }
+SCENARIOS = SCENARIO_SETS[3]
 ROUND_TIMEOUT_SECONDS = 180
 TERMINAL_RESULTS = {"BossVictory", "BossDefeat"}
 RULE_REASONS = {
@@ -55,9 +62,21 @@ def parse_seeds(text: str) -> list[int]:
         seeds = [int(value.strip()) for value in text.split(",")]
     except ValueError as exc:
         raise argparse.ArgumentTypeError("use comma-separated integer seeds") from exc
-    if len(set(seeds)) != len(seeds) or any(not -2**31 <= seed < 2**31 - 1 for seed in seeds):
-        raise argparse.ArgumentTypeError("use distinct signed 32-bit seeds with room for the second round")
+    if not seeds or len(set(seeds)) != len(seeds) or any(not -2**31 <= seed < 2**31 for seed in seeds):
+        raise argparse.ArgumentTypeError("use non-empty distinct signed 32-bit seeds")
     return seeds
+
+
+def validate_seed_ranges(seeds: list[int], rounds: int) -> None:
+    covered: set[int] = set()
+    for seed in seeds:
+        if seed + rounds - 1 >= 2**31:
+            raise ValueError(f"seed {seed} exceeds signed 32-bit range over {rounds} rounds")
+        block = set(range(seed, seed + rounds))
+        overlap = sorted(covered & block)
+        if overlap:
+            raise ValueError(f"seed blocks overlap at {overlap} for rounds={rounds}; use stride >= {rounds}")
+        covered |= block
 
 
 def sha256(path: Path) -> str:
@@ -105,16 +124,22 @@ def read_telemetry(directory: Path, episode_id: str) -> dict:
     if not isinstance(decisions, list) or any(not isinstance(decision, dict) for decision in decisions):
         raise ValueError("invalid telemetry decision records")
     actions: Counter = Counter()
+    substituted = 0
     for row in decisions:
         action_id = row.get("action_id")
         if type(action_id) is not int or action_id not in ACTION_NAMES or action_id == 6:
             raise ValueError("unknown or masked action appeared in decision telemetry")
         actions[ACTION_NAMES[action_id]] += 1
+        if row.get("policy_requested_action_id") is not None:
+            substituted += 1
     if any(not math.isfinite(summary[key]) or summary[key] < 0 for key in (
         "duration_seconds", "damage_dealt", "damage_received", "accepted_action_count", "rejected_action_count",
     )):
         raise ValueError("invalid combat metrics in episode telemetry")
-    return {"file": str(path), "sha256": sha256(path), "summary": summary, "action_counts": dict(actions)}
+    return {
+        "file": str(path), "sha256": sha256(path), "summary": summary,
+        "action_counts": dict(actions), "substituted_action_count": substituted,
+    }
 
 
 def validate_round(marker: dict, mode: str, index: int, profiles: tuple[str, ...], seed: int,
@@ -171,6 +196,7 @@ def validate_round(marker: dict, mode: str, index: int, profiles: tuple[str, ...
     return {
         "status": status, "result": result, "duration_seconds": duration, "fallback": source == "Fallback",
         "style_id": actual_style or None, "requested_style_id": requested, "selection_reason": reason,
+        "substituted_action_count": telemetry["substituted_action_count"],
         "player_actions": counts, "telemetry": telemetry, "initial_rl_telemetry": initial,
     }
 
@@ -272,7 +298,8 @@ def parse_session(text: str, *, mode: str, profiles: tuple[str, ...], seed: int,
 def summarize(sessions: list[dict]) -> dict:
     summary = {}
     for mode in MODES:
-        rows = [row for session in sessions if session["mode"] == mode for row in session["rounds"]]
+        mode_sessions = [session for session in sessions if session["mode"] == mode]
+        rows = [row for session in mode_sessions for row in session["rounds"]]
         rl_terminal = [row for row in rows if row["status"] == "terminal" and not row["fallback"]]
         wins = sum(row["result"] == "BossVictory" for row in rl_terminal)
         actions: Counter = Counter()
@@ -281,8 +308,32 @@ def summarize(sessions: list[dict]) -> dict:
         rl_metrics = [row["telemetry"]["summary"] for row in rl_terminal]
         accepted = sum(stats["accepted_action_count"] for stats in rl_metrics)
         rejected = sum(stats["rejected_action_count"] for stats in rl_metrics)
+        censored = sum(row["status"] == "censored" for row in rows)
+        unattempted_timeout = sum(
+            sum(row["status"] == "unattempted" for row in session["rounds"])
+            for session in mode_sessions
+            if any(row["status"] == "censored" for row in session["rounds"])
+        )
+        substituted_total = sum(row.get("substituted_action_count", 0) for row in rows)
+        round_indices = sorted({row["round"] for row in rows})
+        by_round = {}
+        for idx in round_indices:
+            round_rows = [row for row in rows if row["round"] == idx]
+            by_round[str(idx)] = {
+                "round_status_counts": dict(Counter(row["status"] for row in round_rows)),
+                "natural_results": dict(Counter(row["result"] for row in round_rows if row["status"] == "terminal")),
+                "requested_style_counts": dict(Counter(
+                    row["requested_style_id"] for row in round_rows if "requested_style_id" in row
+                )),
+                "selection_reason_counts": dict(Counter(
+                    row["selection_reason"] for row in round_rows if "selection_reason" in row
+                )),
+                "rl_substituted_action_count": sum(row.get("substituted_action_count", 0) for row in round_rows),
+            }
         summary[mode] = {
             "planned_rounds": len(rows), "round_status_counts": dict(Counter(row["status"] for row in rows)),
+            "censored_rounds": censored,
+            "unattempted_due_to_timeout_rounds": unattempted_timeout,
             "natural_results": dict(Counter(row["result"] for row in rows if row["status"] == "terminal")),
             "fallback_rounds": sum(row.get("fallback", False) for row in rows),
             "requested_style_counts": dict(Counter(row["requested_style_id"] for row in rows if "requested_style_id" in row)),
@@ -292,7 +343,9 @@ def summarize(sessions: list[dict]) -> dict:
                 "duration_seconds", "damage_dealt", "damage_received",
             )} if rl_terminal else None,
             "rl_natural_rejection_rate": rejected / (accepted + rejected) if accepted + rejected else None,
+            "rl_substituted_action_count": substituted_total,
             "rl_natural_action_counts": dict(sorted(actions.items())),
+            "by_round": by_round,
         }
     return summary
 
@@ -319,9 +372,8 @@ def compare_pairs(sessions: list[dict]) -> list[dict]:
 
 
 def run_session(*, executable: Path, package: Path | None, output: Path, url: str,
-                scenario: str, seed: int, mode: str, archive: dict) -> dict:
+                scenario: str, profiles: tuple[str, ...], seed: int, mode: str, archive: dict) -> dict:
     output.mkdir()
-    profiles = SCENARIOS[scenario]
     log = output / "Unreal.log"
     console = output / "console.log"
     user_dir = output / "UEUser"
@@ -377,10 +429,16 @@ def main(argv=None) -> int:
     parser.add_argument("--ai-repo", type=Path, default=AI_REPO_DEFAULT)
     parser.add_argument("--ai-python", type=Path)
     parser.add_argument("--seeds", type=parse_seeds, default="1101", help="paired session seeds, comma-separated")
+    parser.add_argument("--rounds", type=int, choices=(2, 3), default=3, help="planned consecutive rounds per session")
     parser.add_argument("--scenario", choices=("both", *SCENARIOS), default="both")
     parser.add_argument("--out", type=Path, help="new output directory")
     args = parser.parse_args(argv)
+    try:
+        validate_seed_ranges(args.seeds, args.rounds)
+    except ValueError as exc:
+        parser.error(str(exc))
 
+    scenarios_map = SCENARIO_SETS[args.rounds]
     package = args.package.resolve() if args.package else None
     if package:
         executable = package / "AesirWarden/Binaries/Win64/AesirWarden.exe"
@@ -402,7 +460,7 @@ def main(argv=None) -> int:
     except FileExistsError:
         parser.error(f"output already exists: {output}")
 
-    scenarios = tuple(SCENARIOS) if args.scenario == "both" else (args.scenario,)
+    scenarios = tuple(scenarios_map) if args.scenario == "both" else (args.scenario,)
     plan = [(scenario, seed, mode) for seed in args.seeds for scenario in scenarios for mode in MODES]
     before = git_dirty_assets()
     report_path = output / "summary.json"
@@ -417,7 +475,8 @@ def main(argv=None) -> int:
         "started_utc": utc_now(), "package": str(package) if package else None,
         "executable": str(executable), "executable_sha256": sha256(executable),
         "service_command": service_command, "dirty_assets_before": before,
-        "scenarios": {name: SCENARIOS[name] for name in scenarios}, "seeds": args.seeds,
+        "rounds_per_session": args.rounds,
+        "scenarios": {name: scenarios_map[name] for name in scenarios}, "seeds": args.seeds,
         "round_timeout_seconds": ROUND_TIMEOUT_SECONDS, "planned_sessions": plan, "sessions": [], "passed": False,
     }
     print(f"Evidence {report_path}", flush=True)
@@ -434,7 +493,8 @@ def main(argv=None) -> int:
                     print(f"Running {scenario} seed={seed} mode={mode}", flush=True)
                     session = run_session(executable=executable, package=package, url=url,
                                           output=output / f"{scenario}-{seed}-{mode}",
-                                          scenario=scenario, seed=seed, mode=mode, archive=health["styles"])
+                                          scenario=scenario, profiles=scenarios_map[scenario],
+                                          seed=seed, mode=mode, archive=health["styles"])
                     report["sessions"].append(session)
                     write_report(report_path, report)
                     statuses = ", ".join(row["status"] for row in session["rounds"])
