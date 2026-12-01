@@ -16,8 +16,11 @@ class UAesirAttributeSet;
 class UAbilitySystemComponent;
 class UGameplayEffect;
 class UMotionWarpingComponent;
+class UPointLightComponent;
 class AController;
 struct FOnAttributeChangeData;
+enum class EAesirAttackType : uint8;
+enum class EAesirGuardInteraction : uint8;
 
 UCLASS()
 class AESIRWARDEN_API AAesirEnemyCharacter
@@ -56,6 +59,7 @@ public:
 	
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	
 	UFUNCTION()
 	void HandlePoiseBroken();
@@ -64,6 +68,12 @@ protected:
 	void HandleDeath(
 		AController* InstigatedBy,
 		AActor* DamageCauser);
+
+	void HandleAttackTelegraphStarted(
+		EAesirAttackType AttackType,
+		EAesirGuardInteraction GuardInteraction);
+
+	void HandleAttackTelegraphEnded();
 	
 	void EndStun();
 	void InitializeDefaultAttributes();
@@ -115,4 +125,8 @@ private:
     Category = "Aesir|Poise",
     meta = (AllowPrivateAccess = "true"))
     TObjectPtr<UAesirPoiseComponent> PoiseComponent;
+
+	TWeakObjectPtr<UPointLightComponent> TelegraphLight;
+	FDelegateHandle TelegraphStartedHandle;
+	FDelegateHandle TelegraphEndedHandle;
 };

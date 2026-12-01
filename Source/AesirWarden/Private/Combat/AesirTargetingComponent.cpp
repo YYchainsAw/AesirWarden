@@ -35,7 +35,8 @@ void UAesirTargetingComponent::TickComponent(
 		OwnerActor->GetActorLocation(),
 		CurrentTarget->GetActorLocation());
 
-	if (DistanceSquared > FMath::Square(LockOnRadius))
+	const float EffectiveBreakRadius = FMath::Max(LockOnBreakRadius, LockOnRadius);
+	if (DistanceSquared > FMath::Square(EffectiveBreakRadius))
 		ClearTarget();
 }
 
@@ -106,6 +107,11 @@ AAesirEnemyCharacter* UAesirTargetingComponent::FindBestTarget(
 		if (!IsValid(Candidate) || Candidate->IsDead())
 			continue;
 
+		FVector CandidateCenter;
+		FVector CandidateExtent;
+		Candidate->GetActorBounds(true, CandidateCenter, CandidateExtent);
+		const FVector CandidateAimPoint = CandidateCenter + FVector(0.0f, 0.0f, CandidateExtent.Z * 0.15f);
+
 		const float DistanceSquared = FVector::DistSquared(
 			OwnerActor->GetActorLocation(),
 			Candidate->GetActorLocation());
@@ -114,7 +120,7 @@ AAesirEnemyCharacter* UAesirTargetingComponent::FindBestTarget(
 			continue;
 
 		const FVector DirectionToCandidate =
-			(Candidate->GetActorLocation() - ViewLocation)
+			(CandidateAimPoint - ViewLocation)
 			.GetSafeNormal();
 
 		if (DirectionToCandidate.IsNearlyZero())
@@ -130,7 +136,7 @@ AAesirEnemyCharacter* UAesirTargetingComponent::FindBestTarget(
 		FVector2D ScreenLocation;
 
 		if (!PlayerController->ProjectWorldLocationToScreen(
-			Candidate->GetActorLocation(),
+			CandidateAimPoint,
 			ScreenLocation,
 			true))
 			continue;

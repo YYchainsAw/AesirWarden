@@ -277,7 +277,7 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, Category="Aesir|Targeting",
 	meta=(ClampMin="0.0"))
-	float LockOnCameraRotationSpeed = 6.0f;
+	float LockOnCameraRotationSpeed = 9.0f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Aesir|Targeting",
 		meta=(AllowPrivateAccess="true"))
@@ -287,6 +287,15 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category="Aesir|Targeting",
 		meta=(ClampMin="0.0"))
 	float LockOnFacingRotationSpeed = 12.0f;
+
+	float LockOnCameraPitchInterpSpeed = 4.5f;
+	float LockOnPitchOffsetDegrees = -6.0f;
+	float LockOnManualPitchHoldSeconds = 1.2f;
+	float LockOnCloseDistanceBlendCm = 260.0f;
+	float LockOnCameraArmLengthBonus = 65.0f;
+	float LockOnCameraSocketZBonus = 25.0f;
+	float LockOnCameraArmInterpSpeed = 5.0f;
+	bool bEnableLockOnCameraLag = true;
 	
 	UPROPERTY(EditDefaultsOnly, Category="Aesir|Combat|Target Assist",
 	meta=(ClampMin="0.0"))
@@ -413,4 +422,8 @@ private:
 	TSet<TWeakObjectPtr<AActor>> CameraOccludingActors;
 	TMap<TWeakObjectPtr<AActor>, float> CameraFadeAmounts;
 	TWeakObjectPtr<AActor> ActiveCameraGuideOwner;
+
+	float BaseCameraArmLength = 400.0f;
+	FVector BaseCameraSocketOffset = FVector::ZeroVector;
+	float LockOnManualPitchHoldRemaining = 0.0f;
 };

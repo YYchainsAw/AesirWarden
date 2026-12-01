@@ -1,5 +1,6 @@
 #include "Combat/AesirCombatComponent.h"
 
+#include "Combat/AesirCombatFeedbackSubsystem.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "Abilities/GameplayAbilityTypes.h"
@@ -100,37 +101,40 @@ void UAesirCombatComponent::TickComponent(float DeltaTime, enum ELevelTick TickT
 	const FVector CurrentTraceEnd =
 		WeaponMesh->GetSocketLocation(TraceEndSocketName);
 	
-	if (UWorld* World = GetWorld())
+	if (bDrawDebugWeaponTrace)
 	{
-		DrawDebugLine(
-			World,
-			PreviousTraceStart,
-			CurrentTraceStart,
-			FColor::Red,
-			false,
-			0.5f,
-			0,
-			2.0f);
+		if (UWorld* World = GetWorld())
+		{
+			DrawDebugLine(
+				World,
+				PreviousTraceStart,
+				CurrentTraceStart,
+				FColor::Red,
+				false,
+				0.5f,
+				0,
+				2.0f);
 
-		DrawDebugLine(
-			World,
-			PreviousTraceEnd,
-			CurrentTraceEnd,
-			FColor::Green,
-			false,
-			0.5f,
-			0,
-			2.0f);
+			DrawDebugLine(
+				World,
+				PreviousTraceEnd,
+				CurrentTraceEnd,
+				FColor::Green,
+				false,
+				0.5f,
+				0,
+				2.0f);
 
-		DrawDebugLine(
-			World,
-			CurrentTraceStart,
-			CurrentTraceEnd,
-			FColor::Yellow,
-			false,
-			0.5f,
-			0,
-			1.5f);
+			DrawDebugLine(
+				World,
+				CurrentTraceStart,
+				CurrentTraceEnd,
+				FColor::Yellow,
+				false,
+				0.5f,
+				0,
+				1.5f);
+		}
 	}
 	PerformAttackTrace(CurrentTraceStart, CurrentTraceEnd);
 	
@@ -228,9 +232,12 @@ void UAesirCombatComponent::PerformAttackTrace(const FVector& CurrentTraceStart,
 			TraceShape,
 			QueryParams);
 
-		DrawDebugSphere(
-			World, CurrentSample, TraceRadius, 12,
-			FColor::Cyan, false, 0.5f);
+		if (bDrawDebugWeaponTrace)
+		{
+			DrawDebugSphere(
+				World, CurrentSample, TraceRadius, 12,
+				FColor::Cyan, false, 0.5f);
+		}
 
 		for (const FHitResult& HitResult : HitResults)
 		{
@@ -258,6 +265,12 @@ void UAesirCombatComponent::PerformAttackTrace(const FVector& CurrentTraceStart,
 			const FVector HitFromDirection =
 				(HitResult.ImpactPoint - OwnerActor->GetActorLocation())
 				.GetSafeNormal();
+			const FVector ImpactPoint = HitResult.ImpactPoint.IsNearlyZero()
+				? HitActor->GetActorLocation() + FVector(0.0f, 0.0f, 85.0f)
+				: FVector(HitResult.ImpactPoint);
+			const FVector ImpactNormal = HitResult.ImpactNormal.IsNearlyZero()
+				? FVector::UpVector
+				: FVector(HitResult.ImpactNormal);
 			
 			bool bHitNegated = false;
 
@@ -266,6 +279,8 @@ void UAesirCombatComponent::PerformAttackTrace(const FVector& CurrentTraceStart,
 				AttackDamage,
 				AttackGuardPressure,
 				AttackGuardInteraction,
+				ImpactPoint,
+				ImpactNormal,
 				bHitNegated))
 			{
 				UGameplayStatics::ApplyPointDamage(
@@ -276,6 +291,13 @@ void UAesirCombatComponent::PerformAttackTrace(const FVector& CurrentTraceStart,
 					InstigatorController,
 					OwnerActor,
 					nullptr);
+				const EAesirCombatImpactType FallbackImpact =
+					CurrentAttackType == EAesirAttackType::UnblockableArea
+						? EAesirCombatImpactType::UnblockableHit
+						: (CurrentAttackType == EAesirAttackType::Heavy || CurrentAttackType == EAesirAttackType::GapCloser)
+							? EAesirCombatImpactType::HeavyHit
+							: EAesirCombatImpactType::NormalHit;
+				EmitCombatImpactFeedback(FallbackImpact, HitActor, ImpactPoint, ImpactNormal, AttackDamage);
 			}
 			
 			if (!bHitNegated)
@@ -294,9 +316,12 @@ void UAesirCombatComponent::PerformAttackTrace(const FVector& CurrentTraceStart,
 				TEXT("Weapon trace hit: %s"),
 				*HitActor->GetName());*/
 
-			DrawDebugPoint(
-				World, HitResult.ImpactPoint, 20.0f,
-				FColor::Red, false, 1.0f);
+			if (bDrawDebugWeaponTrace)
+			{
+				DrawDebugPoint(
+					World, HitResult.ImpactPoint, 20.0f,
+					FColor::Red, false, 1.0f);
+			}
 		}
 	}
 }
@@ -306,6 +331,8 @@ bool UAesirCombatComponent::TryApplyGameplayDamage(
 	float Damage,
 	float GuardPressure,
 	EAesirGuardInteraction GuardInteraction,
+	const FVector& ImpactLocation,
+	const FVector& ImpactNormal,
 	bool& bOutHitNegated)
 {
 	bOutHitNegated = false;
@@ -362,6 +389,13 @@ bool UAesirCombatComponent::TryApplyGameplayDamage(
 			AesirGameplayTags::Event_Combat_Defend_Blocked,
 			Payload);
 
+		EmitCombatImpactFeedback(
+			EAesirCombatImpactType::Blocked,
+			TargetActor,
+			ImpactLocation,
+			ImpactNormal,
+			0.0f);
+
 		bOutHitNegated = true;
 		UE_LOG(LogTemp, Display,
 			TEXT("Attack defended: target=%s damage=%.1f"),
@@ -394,6 +428,13 @@ bool UAesirCombatComponent::TryApplyGameplayDamage(
 		{
 			ApplyCounterStagger(RecoilDuration);
 		}
+
+		EmitCombatImpactFeedback(
+			EAesirCombatImpactType::PerfectGuard,
+			TargetActor,
+			ImpactLocation,
+			ImpactNormal,
+			0.0f);
 
 		bOutHitNegated = true;
 
@@ -467,6 +508,9 @@ bool UAesirCombatComponent::TryApplyGameplayDamage(
 	const float GuardPressureBefore = PlayerAttributes
 		? PlayerAttributes->GetGuardPressure()
 		: 0.0f;
+	const float MaxGuardPressure = PlayerAttributes
+		? PlayerAttributes->GetMaxGuardPressure()
+		: 0.0f;
 
 	if (SourceASC)
 	{
@@ -507,6 +551,39 @@ bool UAesirCombatComponent::TryApplyGameplayDamage(
 				TargetActor,
 				AesirGameplayTags::Event_Player_Guard_Blocked,
 				Payload);
+
+			EmitCombatImpactFeedback(
+				EAesirCombatImpactType::Blocked,
+				TargetActor,
+				ImpactLocation,
+				ImpactNormal,
+				0.0f);
+		}
+		else if (bIsBlocking && PlayerAttributes &&
+			(GuardInteraction != EAesirGuardInteraction::Blockable ||
+				(GuardPressureBefore < MaxGuardPressure && GuardPressureAfter >= MaxGuardPressure)))
+		{
+			EmitCombatImpactFeedback(
+				EAesirCombatImpactType::GuardBroken,
+				TargetActor,
+				ImpactLocation,
+				ImpactNormal,
+				FMath::Max(HealthBefore - HealthAfter, 0.0f));
+		}
+		else if (HealthAfter < HealthBefore)
+		{
+			const EAesirCombatImpactType HitImpact =
+				CurrentAttackType == EAesirAttackType::UnblockableArea
+					? EAesirCombatImpactType::UnblockableHit
+					: (CurrentAttackType == EAesirAttackType::Heavy || CurrentAttackType == EAesirAttackType::GapCloser)
+						? EAesirCombatImpactType::HeavyHit
+						: EAesirCombatImpactType::NormalHit;
+			EmitCombatImpactFeedback(
+				HitImpact,
+				TargetActor,
+				ImpactLocation,
+				ImpactNormal,
+				HealthBefore - HealthAfter);
 		}
 
 		UE_LOG(LogTemp, Display,
@@ -729,6 +806,13 @@ bool UAesirCombatComponent::ApplyGuardCounterHit(
 		}
 	}
 
+	EmitCombatImpactFeedback(
+		EAesirCombatImpactType::HeavyHit,
+		TargetActor,
+		TargetActor->GetActorLocation() + FVector(0.0f, 0.0f, 85.0f),
+		FVector::UpVector,
+		Damage);
+
 	UE_LOG(LogTemp, Display,
 		TEXT("Guard counter hit: source=%s target=%s "
 			"damage=%.1f stagger=%.2f"),
@@ -864,6 +948,8 @@ void UAesirCombatComponent::PlayAttack(EAesirAttackType AttackType, int32 ComboI
 		ResetCombo();
 		return;
 	}
+
+	BeginAttackTelegraph(AttackType);
 	
 	if (!bWasAttacking)
 		OnAttackStateChanged.Broadcast(true);
@@ -921,6 +1007,7 @@ void UAesirCombatComponent::HandleMontageNotifyBegin(
 
 	if (NotifyName == AttackWindowName)
 	{
+		EndAttackTelegraph();
 		++CurrentAttackWindowIndex;
 		OnAttackWindowStarted.Broadcast();
 		BeginAttackTrace();
@@ -979,6 +1066,7 @@ void UAesirCombatComponent::ResetCombo()
 {
 	const bool bWasAttacking = IsAttacking();
 
+	EndAttackTelegraph();
 	EndAttackTrace();
 	CurrentAttackType = EAesirAttackType::None;
 	CurrentComboIndex = INDEX_NONE;
@@ -988,6 +1076,71 @@ void UAesirCombatComponent::ResetCombo()
 
 	if (bWasAttacking)
 		OnAttackStateChanged.Broadcast(false);
+}
+
+EAesirGuardInteraction UAesirCombatComponent::GetGuardInteractionForAttack(EAesirAttackType AttackType) const
+{
+	switch (AttackType)
+	{
+	case EAesirAttackType::Heavy:
+		return HeavyAttackGuardInteraction;
+	case EAesirAttackType::GapCloser:
+		return GapCloserGuardInteraction;
+	case EAesirAttackType::UnblockableArea:
+		return UnblockableAreaGuardInteraction;
+	case EAesirAttackType::Light:
+	default:
+		return LightAttackGuardInteraction;
+	}
+}
+
+void UAesirCombatComponent::BeginAttackTelegraph(EAesirAttackType AttackType)
+{
+	if (AttackType == EAesirAttackType::None)
+	{
+		EndAttackTelegraph();
+		return;
+	}
+
+	bTelegraphActive = true;
+	OnAttackTelegraphStarted.Broadcast(AttackType, GetGuardInteractionForAttack(AttackType));
+}
+
+void UAesirCombatComponent::EndAttackTelegraph()
+{
+	if (!bTelegraphActive)
+	{
+		return;
+	}
+
+	bTelegraphActive = false;
+	OnAttackTelegraphEnded.Broadcast();
+}
+
+void UAesirCombatComponent::EmitCombatImpactFeedback(
+	EAesirCombatImpactType ImpactType,
+	AActor* TargetActor,
+	const FVector& ImpactLocation,
+	const FVector& ImpactNormal,
+	float Damage) const
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	if (UAesirCombatFeedbackSubsystem* Feedback = World->GetSubsystem<UAesirCombatFeedbackSubsystem>())
+	{
+		FAesirCombatImpactEvent Event;
+		Event.ImpactType = ImpactType;
+		Event.Attacker = GetOwner();
+		Event.Target = TargetActor;
+		Event.ImpactLocation = ImpactLocation;
+		Event.ImpactNormal = ImpactNormal;
+		Event.Damage = Damage;
+		Feedback->TriggerCombatImpact(Event);
+	}
 }
 
 void UAesirCombatComponent::CacheWeaponMesh()

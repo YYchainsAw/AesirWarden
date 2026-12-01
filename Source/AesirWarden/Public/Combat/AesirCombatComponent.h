@@ -12,6 +12,7 @@ class UAnimInstance;
 class UMeshComponent;
 class AActor;
 class UGameplayEffect;
+enum class EAesirCombatImpactType : uint8;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
 	FAesirAttackStateChangedSignature,
@@ -38,6 +39,14 @@ enum class EAesirGuardInteraction : uint8
 	Unblockable UMETA(DisplayName = "Unblockable")
 };
 
+DECLARE_MULTICAST_DELEGATE_TwoParams(
+	FAesirAttackTelegraphStartedSignature,
+	EAesirAttackType,
+	EAesirGuardInteraction);
+
+DECLARE_MULTICAST_DELEGATE(
+	FAesirAttackTelegraphEndedSignature);
+
 UENUM(BlueprintType)
 enum class EAesirPerfectGuardReaction : uint8
 {
@@ -61,6 +70,8 @@ public:
 	
 	bool IsAttacking() const;
 	bool IsDamageWindowActive() const;
+	EAesirAttackType GetCurrentAttackType() const { return CurrentAttackType; }
+	EAesirGuardInteraction GetGuardInteractionForAttack(EAesirAttackType AttackType) const;
 
 	void CancelAttack();
 
@@ -79,6 +90,9 @@ public:
 	UPROPERTY(BlueprintAssignable, Category="Aesir|Combat")
 	FAesirAttackWindowStartedSignature OnAttackWindowStarted;
 
+	FAesirAttackTelegraphStartedSignature OnAttackTelegraphStarted;
+	FAesirAttackTelegraphEndedSignature OnAttackTelegraphEnded;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -95,9 +109,17 @@ private:
 	void CacheWeaponMesh();
 	void BeginAttackTrace();
 	void EndAttackTrace();
+	void BeginAttackTelegraph(EAesirAttackType AttackType);
+	void EndAttackTelegraph();
 	void EndAttackRecoil();
 	EAesirPerfectGuardReaction GetCurrentPerfectGuardReaction() const;
 	float GetCurrentPerfectGuardRecoilDuration() const;
+	void EmitCombatImpactFeedback(
+		EAesirCombatImpactType ImpactType,
+		AActor* TargetActor,
+		const FVector& ImpactLocation,
+		const FVector& ImpactNormal,
+		float Damage) const;
 	void PerformAttackTrace(
 		const FVector& CurrentTraceStart,
 		const FVector& CurrentTraceEnd);
@@ -107,6 +129,8 @@ private:
 		float Damage,
 		float GuardPressure,
 		EAesirGuardInteraction GuardInteraction,
+		const FVector& ImpactLocation,
+		const FVector& ImpactNormal,
 		bool& bOutHitNegated);
 
 	UPROPERTY(EditDefaultsOnly, Category="Aesir|Combat|Damage")
@@ -253,6 +277,8 @@ private:
 		meta=(ClampMin="2", ClampMax="8"))
 	int32 TraceSampleCount = 4;
 
+	bool bDrawDebugWeaponTrace = false;
+
 	TSet<TWeakObjectPtr<AActor>> HitActorsThisAttack;
 
 	FVector PreviousTraceStart = FVector::ZeroVector;
@@ -263,5 +289,6 @@ private:
 	bool bAttackInputBuffered = false;
 	bool bComboWindowOpen = false;
 	bool bAttackTraceActive = false;
+	bool bTelegraphActive = false;
 	FTimerHandle AttackRecoilTimerHandle;
 };
