@@ -66,11 +66,12 @@ FAesirBossStyleSelection UAesirBossAdaptationSubsystem::SelectStyle(const FAesir
 {
 	if (!HasMeaningfulBossPlayerProfile(Profile))
 		return {};
-	if (Profile.GuardFraction >= 0.45f && Profile.AttackRate < 0.50f)
+	if ((Profile.GuardFraction >= 0.35f && Profile.AttackRate < 0.35f) ||
+		(Profile.GuardFraction >= 0.10f && Profile.AttackRate < 0.20f))
 		return {TEXT("aggressive"), TEXT("guard_pressure")};
-	if (Profile.MeanDistanceCm >= 210.0f && Profile.EvadeRate >= 0.40f)
+	if (Profile.MeanDistanceCm >= 300.0f && Profile.EvadeRate >= 0.22f && Profile.AttackRate < 0.20f)
 		return {TEXT("aggressive"), TEXT("evasive_spacing")};
-	if (Profile.AttackRate >= 0.45f && Profile.GuardFraction < 0.45f && Profile.MeanDistanceCm <= 280.0f)
+	if (Profile.AttackRate >= 0.25f && Profile.GuardFraction < 0.10f && Profile.MeanDistanceCm <= 560.0f)
 		return {TEXT("defensive"), TEXT("attack_pressure")};
 	return {TEXT("balanced"), TEXT("mixed_profile")};
 }
