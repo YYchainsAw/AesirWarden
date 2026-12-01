@@ -358,10 +358,7 @@ void AAesirBossAIController::StartPossessedBossPolicy()
 	APawn* Player = UGameplayStatics::GetPlayerPawn(this, 0);
 	FAesirBossStyleSelection Style;
 	if (auto* Adaptation = GetAdaptationSubsystem(); Adaptation && StartupFlowDirector.IsValid())
-	{
-		Style = Adaptation->SelectStyle();
-		Adaptation->BeginEncounter(this, Player);
-	}
+		Style = Adaptation->BeginEncounter(this, Player, bUseRL);
 	if (IsValid(BossTelemetryComponent))
 	{
 		BossTelemetryComponent->StartEpisode(

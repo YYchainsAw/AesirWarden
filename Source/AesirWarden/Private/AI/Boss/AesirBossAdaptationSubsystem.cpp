@@ -3,16 +3,20 @@
 #include "AI/Boss/AesirBossAdaptationSubsystem.h"
 
 #include "AI/Boss/AesirBossAIController.h"
+#include "AesirWarden.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "Combat/AesirCombatComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Tags/AesirGameplayTags.h"
 
 namespace
 {
 constexpr float PlayerProfileSampleInterval = 0.25f;
+constexpr const TCHAR* BossPolicyStyles[] = {TEXT("balanced"), TEXT("aggressive"), TEXT("defensive")};
 
 bool HasMeaningfulBossPlayerProfile(const FAesirBossPlayerProfile& Profile)
 {
@@ -23,8 +27,38 @@ bool HasMeaningfulBossPlayerProfile(const FAesirBossPlayerProfile& Profile)
 }
 }
 
-FAesirBossStyleSelection UAesirBossAdaptationSubsystem::SelectStyle() const
+void UAesirBossAdaptationSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
+	Super::Initialize(Collection);
+	ConfigureStyleSelection(FCommandLine::Get());
+}
+
+void UAesirBossAdaptationSubsystem::ConfigureStyleSelection(const TCHAR* CommandLine)
+{
+	StyleSelectionMode = EStyleSelectionMode::RuleAdaptive;
+	FString Mode;
+	if (FParse::Value(CommandLine, TEXT("AesirBossStyleSelection="), Mode))
+	{
+		Mode.TrimStartAndEndInline();
+		if (Mode.Equals(TEXT("FixedBalanced"), ESearchCase::IgnoreCase))
+			StyleSelectionMode = EStyleSelectionMode::FixedBalanced;
+		else if (Mode.Equals(TEXT("RandomStyle"), ESearchCase::IgnoreCase))
+			StyleSelectionMode = EStyleSelectionMode::RandomStyle;
+		else if (!Mode.Equals(TEXT("RuleAdaptive"), ESearchCase::IgnoreCase))
+			UE_LOG(LogAesirWarden, Warning, TEXT("Unknown Boss style selection '%s'; using RuleAdaptive."), *Mode);
+	}
+
+	int32 Seed = 0;
+	FParse::Value(CommandLine, TEXT("AesirBossStyleSeed="), Seed);
+	StyleRandom.Initialize(Seed);
+}
+
+FAesirBossStyleSelection UAesirBossAdaptationSubsystem::SelectStyleForEncounter()
+{
+	if (StyleSelectionMode == EStyleSelectionMode::FixedBalanced)
+		return {TEXT("balanced"), TEXT("fixed_balanced")};
+	if (StyleSelectionMode == EStyleSelectionMode::RandomStyle)
+		return {BossPolicyStyles[StyleRandom.RandRange(0, UE_ARRAY_COUNT(BossPolicyStyles) - 1)], TEXT("random_style")};
 	return LatestProfile.IsSet() ? SelectStyle(LatestProfile.GetValue()) : FAesirBossStyleSelection{};
 }
 
@@ -41,15 +75,17 @@ FAesirBossStyleSelection UAesirBossAdaptationSubsystem::SelectStyle(const FAesir
 	return {TEXT("balanced"), TEXT("mixed_profile")};
 }
 
-void UAesirBossAdaptationSubsystem::BeginEncounter(AAesirBossAIController* Boss, APawn* Player)
+FAesirBossStyleSelection UAesirBossAdaptationSubsystem::BeginEncounter(
+	AAesirBossAIController* Boss, APawn* Player, bool bUseRL)
 {
-	if (EncounterBoss.Get() == Boss || !IsValid(Boss) || !IsValid(Player) ||
-		!Boss->GetWorld() || Boss->GetWorld() != Player->GetWorld())
-	{
-		return;
-	}
+	if (!IsValid(Boss) || !IsValid(Player) || !Boss->GetWorld() || Boss->GetWorld() != Player->GetWorld())
+		return {};
+	if (EncounterBoss.Get() == Boss)
+		return EncounterStyle;
 
 	ClearEncounter();
+	if (bUseRL)
+		EncounterStyle = SelectStyleForEncounter();
 	UWorld* World = Boss->GetWorld();
 	EncounterBoss = Boss;
 	EncounterPlayer = Player;
@@ -69,6 +105,7 @@ void UAesirBossAdaptationSubsystem::BeginEncounter(AAesirBossAIController* Boss,
 	}
 	World->GetTimerManager().SetTimer(
 		SampleTimer, this, &ThisClass::SampleEncounter, PlayerProfileSampleInterval, true);
+	return EncounterStyle;
 }
 
 TOptional<FAesirBossPlayerProfile> UAesirBossAdaptationSubsystem::EndEncounter(
@@ -132,6 +169,7 @@ void UAesirBossAdaptationSubsystem::ClearEncounter()
 		AbilitySystem->UnregisterGameplayTagEvent(EvadeDelegate, AesirGameplayTags::State_Dodging);
 
 	EncounterBoss.Reset();
+	EncounterStyle = {};
 	EncounterPlayer.Reset();
 	EncounterWorld.Reset();
 	PlayerAbilitySystem.Reset();

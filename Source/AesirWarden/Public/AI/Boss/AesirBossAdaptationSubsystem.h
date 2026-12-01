@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "AI/Boss/AesirBossTelemetryTypes.h"
 #include "GameplayTagContainer.h"
+#include "Math/RandomStream.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "TimerManager.h"
 #include "AesirBossAdaptationSubsystem.generated.h"
@@ -28,14 +29,25 @@ class AESIRWARDEN_API UAesirBossAdaptationSubsystem : public UGameInstanceSubsys
 	GENERATED_BODY()
 
 public:
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
-	FAesirBossStyleSelection SelectStyle() const;
 	static FAesirBossStyleSelection SelectStyle(const FAesirBossPlayerProfile& Profile);
-	void BeginEncounter(AAesirBossAIController* Boss, APawn* Player);
+	FAesirBossStyleSelection BeginEncounter(AAesirBossAIController* Boss, APawn* Player, bool bUseRL);
 	TOptional<FAesirBossPlayerProfile> EndEncounter(
 		const AAesirBossAIController* Boss, EAesirBossEpisodeResult Result);
 
 private:
+	friend class FAesirBossStyleModeTest;
+
+	enum class EStyleSelectionMode : uint8
+	{
+		RuleAdaptive,
+		FixedBalanced,
+		RandomStyle
+	};
+
+	void ConfigureStyleSelection(const TCHAR* CommandLine);
+	FAesirBossStyleSelection SelectStyleForEncounter();
 	void SampleEncounter();
 	void ClearEncounter();
 	void OnEvadeStateChanged(const FGameplayTag Tag, int32 NewCount);
@@ -43,6 +55,9 @@ private:
 	UFUNCTION()
 	void OnAttackStateChanged(bool bIsAttacking);
 
+	EStyleSelectionMode StyleSelectionMode = EStyleSelectionMode::RuleAdaptive;
+	FRandomStream StyleRandom;
+	FAesirBossStyleSelection EncounterStyle;
 	TOptional<FAesirBossPlayerProfile> LatestProfile;
 	TWeakObjectPtr<AAesirBossAIController> EncounterBoss;
 	TWeakObjectPtr<APawn> EncounterPlayer;

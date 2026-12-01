@@ -247,6 +247,67 @@ bool FAesirBossStyleSelectionTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAesirBossStyleModeTest,
+	"Aesir.Boss.Adaptation.StyleModes", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAesirBossStyleModeTest::RunTest(const FString& Parameters)
+{
+	BossPolicyClientTests::FFixture Fixture;
+	BossPolicyClientTests::FFixture Replay;
+	if (!TestTrue(TEXT("Two isolated game instances are ready"), Fixture.bReady && Replay.bReady))
+		return false;
+	UAesirBossAdaptationSubsystem* Selector = Fixture.Instance->GetSubsystem<UAesirBossAdaptationSubsystem>();
+	UAesirBossAdaptationSubsystem* ReplaySelector = Replay.Instance->GetSubsystem<UAesirBossAdaptationSubsystem>();
+	if (!TestNotNull(TEXT("First selector"), Selector) || !TestNotNull(TEXT("Replay selector"), ReplaySelector))
+		return false;
+
+	FAesirBossPlayerProfile GuardProfile;
+	GuardProfile.Result = EAesirBossEpisodeResult::BossVictory;
+	GuardProfile.SampleCount = 20;
+	GuardProfile.GuardFraction = 0.80f;
+	Selector->LatestProfile = GuardProfile;
+	Selector->ConfigureStyleSelection(TEXT(""));
+	const auto DefaultChoice = Selector->BeginEncounter(Fixture.Controller, Fixture.Target, true);
+	TestEqual(TEXT("No mode override uses the rule"), DefaultChoice.Reason, FString(TEXT("guard_pressure")));
+	Selector->EndEncounter(Fixture.Controller, EAesirBossEpisodeResult::Aborted);
+
+	Selector->ConfigureStyleSelection(TEXT("-AesirBossStyleSelection=FixedBalanced"));
+	const auto FixedChoice = Selector->BeginEncounter(Fixture.Controller, Fixture.Target, true);
+	TestEqual(TEXT("Fixed mode uses balanced against a guard profile"), FixedChoice.StyleId, FString(TEXT("balanced")));
+	TestEqual(TEXT("Fixed decision records its mode"), FixedChoice.Reason, FString(TEXT("fixed_balanced")));
+	Selector->EndEncounter(Fixture.Controller, EAesirBossEpisodeResult::Aborted);
+
+	Selector->ConfigureStyleSelection(TEXT("-AesirBossStyleSelection=RuleAdaptive"));
+	TestEqual(TEXT("Explicit RuleAdaptive uses the same profile rule"),
+		Selector->BeginEncounter(Fixture.Controller, Fixture.Target, true).StyleId, DefaultChoice.StyleId);
+	Selector->EndEncounter(Fixture.Controller, EAesirBossEpisodeResult::Aborted);
+
+	const TCHAR* RandomOptions = TEXT("-AesirBossStyleSelection=RandomStyle -AesirBossStyleSeed=893");
+	Selector->ConfigureStyleSelection(RandomOptions);
+	ReplaySelector->ConfigureStyleSelection(RandomOptions);
+	Selector->BeginEncounter(Fixture.Controller, Fixture.Target, false);
+	Selector->EndEncounter(Fixture.Controller, EAesirBossEpisodeResult::Aborted);
+	FRandomStream ExpectedSequence(893);
+	const TCHAR* Styles[] = {TEXT("balanced"), TEXT("aggressive"), TEXT("defensive")};
+	TSet<FString> ObservedStyles;
+	for (int32 Round = 0; Round < 16; ++Round)
+	{
+		const auto Choice = Selector->BeginEncounter(Fixture.Controller, Fixture.Target, true);
+		const auto Repeated = Selector->BeginEncounter(Fixture.Controller, Fixture.Target, true);
+		const auto Replayed = ReplaySelector->BeginEncounter(Replay.Controller, Replay.Target, true);
+		TestEqual(TEXT("Random mode follows its seeded sequence"), Choice.StyleId,
+			FString(Styles[ExpectedSequence.RandRange(0, UE_ARRAY_COUNT(Styles) - 1)]));
+		TestEqual(TEXT("Repeated start reuses the encounter style"), Repeated.StyleId, Choice.StyleId);
+		TestEqual(TEXT("Another game instance replays the same seed"), Replayed.StyleId, Choice.StyleId);
+		TestEqual(TEXT("Random decision records its mode"), Choice.Reason, FString(TEXT("random_style")));
+		ObservedStyles.Add(Choice.StyleId);
+		Selector->EndEncounter(Fixture.Controller, EAesirBossEpisodeResult::Aborted);
+		ReplaySelector->EndEncounter(Replay.Controller, EAesirBossEpisodeResult::Aborted);
+	}
+	TestEqual(TEXT("The random sequence covers the three archive styles"), ObservedStyles.Num(), 3);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAesirBossStyleProtocolTest,
 	"Aesir.Boss.Adaptation.StyleProtocol", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
