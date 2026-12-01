@@ -33,6 +33,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "Services/Boss/AesirBossProcessSubsystem.h"
 #include "Tags/AesirGameplayTags.h"
 #include "UI/AesirCombatHUDWidget.h"
 #include "UI/AesirCombatResultWidget.h"
@@ -45,8 +46,9 @@ namespace AesirMainRetrySmoke
 class FRun final : public TSharedFromThis<FRun>
 {
 public:
-	explicit FRun(UWorld* InitialWorld)
-		: GameInstance(InitialWorld->GetGameInstance()), World(InitialWorld), StartedAt(FPlatformTime::Seconds())
+	FRun(UWorld* InitialWorld, bool bInAdaptation)
+		: GameInstance(InitialWorld->GetGameInstance()), World(InitialWorld), StartedAt(FPlatformTime::Seconds()),
+		  bAdaptation(bInAdaptation)
 	{
 	}
 
@@ -56,7 +58,8 @@ public:
 			FPaths::ProjectSavedDir() / TEXT("Verification/Retry") / FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		IFileManager::Get().MakeDirectory(*ScreenshotDirectory, true);
 		CleanupHandle = FWorldDelegates::OnWorldCleanup.AddSP(AsShared(), &FRun::OnWorldCleanup);
-		UE_LOG(LogAesirWarden, Display, TEXT("MATCH_RETRY_SMOKE_BEGIN: Main, two retries and one return to menu"));
+		UE_LOG(LogAesirWarden, Display, TEXT("MATCH_RETRY_SMOKE_BEGIN: %s"),
+			bAdaptation ? TEXT("Main, guard-profile adaptation across retry") : TEXT("Main, two retries and one return to menu"));
 		// The core ticker stays alive while the result screen pauses gameplay and
 		// when OpenLevel replaces the world in the same game instance.
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateSP(AsShared(), &FRun::Tick));
@@ -113,8 +116,9 @@ private:
 		else
 		{
 			UE_LOG(LogAesirWarden, Display,
-				TEXT("MATCH_RETRY_SMOKE_PASS: retries=2 returned_to_menu=true restarted=true defeats=%d unique_episodes=%d retired_worlds_checked=%d stale_delegates_replayed=%d"),
-				Defeats, Episodes.Num(), RetiredWorldsChecked, StaleDelegatesReplayed);
+				TEXT("MATCH_RETRY_SMOKE_PASS: retries=%d returned_to_menu=%s restarted=%s defeats=%d unique_episodes=%d retired_worlds_checked=%d stale_delegates_replayed=%d adaptation=%s"),
+				bAdaptation ? 1 : 2, bAdaptation ? TEXT("false") : TEXT("true"), bAdaptation ? TEXT("false") : TEXT("true"),
+				Defeats, Episodes.Num(), RetiredWorldsChecked, StaleDelegatesReplayed, bAdaptation ? TEXT("true") : TEXT("false"));
 		}
 		FPlatformMisc::RequestExitWithStatus(false, Error ? 1 : 0);
 		return false;
@@ -193,6 +197,17 @@ private:
 			return Finish(TEXT("The campfire menu did not reclaim camera, focus and input from the previous game."));
 		}
 		if (Round == 3 && !CaptureCheckpoint(TEXT("ReturnToMenu"))) return true;
+
+		if (ExpectsRLPolicy())
+		{
+			const auto* Host = GameInstance->GetSubsystem<UAesirBossProcessSubsystem>();
+			if (Host && Host->IsEnabled() && !Host->IsReady())
+			{
+				if (Host->GetState() == EAesirBossProcessState::Starting) return true;
+				const FString Error = TEXT("Managed Boss service is unavailable: ") + Host->GetFailureReason();
+				return Finish(*Error);
+			}
+		}
 
 		UE_LOG(LogAesirWarden, Display, TEXT("MATCH_RETRY_SMOKE_MENU: round=%d start_focused=true camera=%s"),
 			Round, *Camera->GetName());
@@ -323,6 +338,16 @@ private:
 		{
 			return Finish(TEXT("Encounter did not start a fresh running Behavior Tree Episode."));
 		}
+		if (bAdaptation)
+		{
+			const TCHAR* ExpectedStyle = Round == 0 ? TEXT("balanced") : TEXT("aggressive");
+			const TCHAR* ExpectedReason = Round == 0 ? TEXT("insufficient_profile") : TEXT("guard_pressure");
+			if (Summary.RequestedStyleId != ExpectedStyle || Summary.StyleId != ExpectedStyle ||
+				Summary.StyleSelectionReason != ExpectedReason)
+			{
+				return Finish(TEXT("Expected balanced on the first fight and aggressive against the recorded guard profile after Retry."));
+			}
+		}
 		if (EpisodeRecordedForRound != Round)
 		{
 			if (Episodes.Contains(Summary.EpisodeId))
@@ -332,8 +357,8 @@ private:
 			EpisodeRecordedForRound = Round;
 			Episodes.Add(Summary.EpisodeId);
 			CurrentEpisode = Summary.EpisodeId;
-			UE_LOG(LogAesirWarden, Display, TEXT("MATCH_RETRY_SMOKE_EPISODE: round=%d episode=%s policy=%s"),
-				Round, *CurrentEpisode, *Summary.PolicyIdentifier);
+			UE_LOG(LogAesirWarden, Display, TEXT("MATCH_RETRY_SMOKE_EPISODE: round=%d episode=%s policy=%s style=%s"),
+				Round, *CurrentEpisode, *Summary.PolicyIdentifier, *Summary.StyleId);
 		}
 
 		// After Return to Menu, Start must reach a playable fourth encounter.
@@ -350,6 +375,27 @@ private:
 		if (!PlayerASC || !BossASC || !Health || Health->IsDead())
 		{
 			return Finish(TEXT("The fight needs two live GAS fighters before injecting defeat."));
+		}
+		if (bAdaptation && Round == 0)
+		{
+			const double Now = World->GetTimeSeconds();
+			if (GuardProfileStartedAt < 0.0)
+				GuardProfileStartedAt = Now;
+			if (Now - GuardProfileStartedAt < 3.0)
+			{
+				if (Now >= NextGuardAttemptAt && !PlayerASC->HasMatchingGameplayTag(AesirGameplayTags::State_Blocking))
+				{
+					const FGameplayTag GuardTag = FGameplayTag::RequestGameplayTag(TEXT("Ability.Player.Guard"), false);
+					if (!GuardTag.IsValid())
+						return Finish(TEXT("Missing player guard ability tag."));
+					PlayerASC->TryActivateAbilitiesByTag(FGameplayTagContainer(GuardTag));
+					NextGuardAttemptAt = Now + 0.25;
+				}
+				return true;
+			}
+			const FGameplayTag ReleaseTag = FGameplayTag::RequestGameplayTag(TEXT("Event.Player.Guard.Release"), false);
+			if (ReleaseTag.IsValid())
+				UAbilitySystemBlueprintLibrary::SendGameplayEventToActor(Player, ReleaseTag, FGameplayEventData());
 		}
 
 		// Leave persistent per-run state to prove world replacement removes it.
@@ -401,6 +447,23 @@ private:
 			Telemetry->GetEpisodeSummary().Result != EAesirBossEpisodeResult::BossVictory)
 		{
 			return Finish(TEXT("Defeat did not present exactly one result and finalize the Boss Episode."));
+		}
+		if (bAdaptation && Round == 0)
+		{
+			const FAesirBossPlayerProfile Profile = Telemetry->GetEpisodeSummary().PlayerProfile;
+			if (Profile.Result != EAesirBossEpisodeResult::BossVictory ||
+				Profile.SampleCount < 8 || Profile.GuardFraction < 0.45f)
+			{
+				UE_LOG(LogAesirWarden, Error, TEXT("Guard profile had %d samples, guard fraction %.3f."),
+					Profile.SampleCount, Profile.GuardFraction);
+				return Finish(TEXT("The first fight did not record a sufficient guard profile."));
+			}
+		}
+		if (bAdaptation && Round == 1)
+		{
+			++Defeats;
+			return Defeats == 2 && Episodes.Num() == 2 ? Finish()
+				: Finish(TEXT("Expected two terminal fights linked by one Retry."));
 		}
 
 		RetiredMode = Mode;
@@ -544,6 +607,9 @@ private:
 	int32 RetiredWorldsChecked = 0;
 	int32 LastRetiredRound = INDEX_NONE;
 	double RlPolicyWaitStartedAt = 0.0;
+	double GuardProfileStartedAt = -1.0;
+	double NextGuardAttemptAt = 0.0;
+	bool bAdaptation = false;
 	bool bRetiredWorldStillBound = false;
 	bool bSkippedOpening = false;
 	EAesirMatchResult EventResult = EAesirMatchResult::None;
@@ -554,11 +620,13 @@ TSharedPtr<FRun> ActiveRun;
 
 FAutoConsoleCommandWithWorldAndArgs RunCommand(
 	TEXT("Aesir.Match.RetrySmoke"),
-	TEXT("Verify two consecutive retries, Return to Menu, and Start in standalone Main."),
+	TEXT("Verify retries, Return to Menu and Start, or pass Adaptation to verify cross-Retry Boss style selection."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
+		const bool bAdaptation = Args.Num() == 1 && Args[0] == TEXT("Adaptation");
 		if (GIsEditor || !World || World->WorldType != EWorldType::Game ||
-			World->GetOutermost()->GetName() != TEXT("/Game/Main") || !World->GetGameInstance() || !Args.IsEmpty())
+			World->GetOutermost()->GetName() != TEXT("/Game/Main") || !World->GetGameInstance() ||
+			(!Args.IsEmpty() && !bAdaptation))
 		{
 			UE_LOG(LogAesirWarden, Error, TEXT("MATCH_RETRY_SMOKE_FAIL: run Aesir.Match.RetrySmoke in standalone /Game/Main."));
 			FPlatformMisc::RequestExitWithStatus(false, 1);
@@ -566,7 +634,7 @@ FAutoConsoleCommandWithWorldAndArgs RunCommand(
 		}
 		if (!ActiveRun)
 		{
-			ActiveRun = MakeShared<FRun>(World);
+			ActiveRun = MakeShared<FRun>(World, bAdaptation);
 			ActiveRun->Begin();
 		}
 	}));

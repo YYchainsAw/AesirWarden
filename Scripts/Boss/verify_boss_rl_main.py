@@ -184,6 +184,7 @@ class FallbackFaultHandler(BaseHTTPRequestHandler):
                     "status": int(resp.status),
                     "sequence": req.get("sequence"),
                     "model_id": parsed.get("model_id"),
+                    "style_id": parsed.get("style_id"),
                     "actionable": parsed.get("actionable"),
                     "action_id": parsed.get("action_id"),
                     "action_name": parsed.get("action_name"),
@@ -386,6 +387,7 @@ def run_rl_fallback_case(
         and len(pass_lines) == 1
         and not fail_lines
         and len(forwarded_ok) == 3
+        and all(r["model_id"] == expected_model_id for r in forwarded_ok)
         and len(injected_503) == 3
         and initial_ep is not None
         and fallback_ep is not None
@@ -432,17 +434,7 @@ def run_retry_rl_case(
     )
     pass_lines = [line for line in markers if "MATCH_RETRY_SMOKE_PASS: retries=2 returned_to_menu=true restarted=true defeats=3 unique_episodes=4" in line]
     fail_lines = [line for line in markers if "MATCH_RETRY_SMOKE_FAIL:" in line]
-    ep_lines = [line for line in markers if "MATCH_RETRY_SMOKE_EPISODE:" in line]
-    episodes = []
-    for line in ep_lines:
-        kv = extract_kv(line)
-        ep_id = kv.get("episode")
-        episodes.append({
-            "round": kv.get("round"),
-            "episode": ep_id,
-            "policy": kv.get("policy"),
-            "telemetry": read_episode_telemetry(ep_id) if ep_id else None,
-        })
+    episodes = read_retry_episodes(markers)
 
     defeated_rounds_ok = all(
         item["telemetry"] is not None
@@ -469,6 +461,78 @@ def run_retry_rl_case(
     print(f"RetryRL: {'PASS' if passed else 'FAIL'} unique_episodes={len({e['episode'] for e in episodes})}", flush=True)
     return {
         "name": "RetryRL",
+        "exit_code": exit_code,
+        "duration_wall_seconds": round(time.monotonic() - started, 3),
+        "log": str(log_path),
+        "markers": markers,
+        "episodes": episodes,
+        "passed": passed,
+    }
+
+
+def read_retry_episodes(markers: list[str]) -> list[dict]:
+    episodes = []
+    for line in markers:
+        if "MATCH_RETRY_SMOKE_EPISODE:" not in line:
+            continue
+        fields = extract_kv(line)
+        episode_id = fields.get("episode")
+        episodes.append({
+            "round": fields.get("round"),
+            "episode": episode_id,
+            "policy": fields.get("policy"),
+            "style": fields.get("style"),
+            "telemetry": read_episode_telemetry(episode_id) if episode_id else None,
+        })
+    return episodes
+
+
+def run_adaptation_case(executable: Path, output_dir: Path, serve_url: str, style_models: dict) -> dict:
+    log_path = output_dir / "Adaptation.log"
+    started = time.monotonic()
+    exit_code, _, markers = run_ue_case(
+        executable,
+        log_path,
+        output_dir / "Adaptation.console.log",
+        "Aesir.Match.RetrySmoke Adaptation",
+        ["-AesirBossPolicy=RL", f"-AesirBossServiceUrl={serve_url}", RL_TIMEOUT_ARG],
+    )
+    episodes = read_retry_episodes(markers)
+    expected_styles = ("balanced", "aggressive")
+    pass_lines = [line for line in markers if "MATCH_RETRY_SMOKE_PASS:" in line and "adaptation=true" in line]
+    fail_lines = [line for line in markers if "MATCH_RETRY_SMOKE_FAIL:" in line]
+    passed = (
+        exit_code == 0 and len(pass_lines) == 1 and not fail_lines
+        and len(episodes) == 2 and len({item["episode"] for item in episodes}) == 2
+    )
+    for item, style in zip(episodes, expected_styles):
+        telemetry = item["telemetry"] or {}
+        summary = telemetry.get("summary") or {}
+        passed = passed and (
+            item["style"] == style
+            and telemetry.get("schema_version") == 4
+            and telemetry.get("use_ability_count") == 0
+            and summary.get("policy_source") == "ReinforcementLearning"
+            and summary.get("policy_identifier") == style_models[style]["model_id"]
+            and summary.get("style_id") == style
+            and summary.get("requested_style_id") == style
+            and summary.get("result") == "BossVictory"
+        )
+    if len(episodes) == 2:
+        first = (episodes[0]["telemetry"] or {}).get("summary") or {}
+        second = (episodes[1]["telemetry"] or {}).get("summary") or {}
+        profile = first.get("player_profile") or {}
+        passed = passed and (
+            first.get("style_selection_reason") == "insufficient_profile"
+            and second.get("style_selection_reason") == "guard_pressure"
+            and profile.get("result") == "BossVictory"
+            and profile.get("sample_count", 0) >= 8
+            and profile.get("guard_fraction", 0) >= 0.45
+            and profile.get("mean_distance_cm", 0) > 0
+        )
+    print(f"Adaptation: {'PASS' if passed else 'FAIL'} styles={[item['style'] for item in episodes]}", flush=True)
+    return {
+        "name": "Adaptation",
         "exit_code": exit_code,
         "duration_wall_seconds": round(time.monotonic() - started, 3),
         "log": str(log_path),
@@ -589,7 +653,7 @@ def main() -> int:
     parser.add_argument("--engine", type=Path, default=ENGINE_DEFAULT)
     parser.add_argument("--ai-repo", type=Path, default=AI_REPO_DEFAULT)
     parser.add_argument("--ai-python", type=Path, default=None)
-    parser.add_argument("--only", choices=("BTCombat", "RLCombat", "RLFallback", "RetryRL", "Spar"))
+    parser.add_argument("--only", choices=("BTCombat", "RLCombat", "RLFallback", "RetryRL", "Spar", "Adaptation"))
     parser.add_argument("--spar-seeds", default="1001,1002")
     args = parser.parse_args()
 
@@ -639,6 +703,9 @@ def main() -> int:
         summary["warmup_response"] = warmup_resp
 
         selected = (args.only,) if args.only else ("BTCombat", "RLCombat", "RLFallback", "RetryRL", "Spar")
+        styles = health.get("styles") or {}
+        if not args.only and all(style in styles for style in ("balanced", "aggressive", "defensive")):
+            selected += ("Adaptation",)
         cases: dict[str, object] = {}
         if "BTCombat" in selected:
             cases["BTCombat"] = run_smoke_combat_case(
@@ -660,6 +727,18 @@ def main() -> int:
             cases["RetryRL"] = run_retry_rl_case(executable, output_dir, serve_url, expected_model_id)
         if "Spar" in selected:
             cases["Spar"] = run_spar_comparison(executable, output_dir, serve_url, expected_model_id, seeds)
+        if "Adaptation" in selected:
+            for style in ("balanced", "aggressive", "defensive"):
+                if style not in styles:
+                    raise RuntimeError(f"Missing {style} in the style archive: {styles}")
+                status, response = http_json(
+                    f"{serve_url}/v1/boss/policy/decide", {**warmup_payload(), "style_id": style}, timeout=10.0,
+                )
+                if (status != 200 or response.get("style_id") != style
+                        or response.get("model_id") != styles[style].get("model_id")
+                        or not response.get("actionable") or response.get("action_id") == 6):
+                    raise RuntimeError(f"{style} warmup failed: status={status} response={response}")
+            cases["Adaptation"] = run_adaptation_case(executable, output_dir, serve_url, styles)
 
         summary["cases"] = cases
         dirty_assets_after = git_dirty_assets()
