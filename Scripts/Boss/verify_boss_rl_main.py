@@ -27,7 +27,7 @@ import urllib.request
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 AI_REPO_DEFAULT = Path("D:/YYchainsaw/PycharmProjects/aesir-ai-service")
-ENGINE_DEFAULT = Path("D:/Program Files/Epic/UE_5.8")
+ENGINE_DEFAULT = Path("D:/Program Files/Epic/UE_5.9")
 PROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SPAR_PROFILES = ("SparAggressive", "SparBalanced", "SparDefensive")
 # Keep unfocused offscreen runs ticking at gameplay rates (the project's
@@ -201,6 +201,82 @@ class FallbackFaultHandler(BaseHTTPRequestHandler):
         self.respond(503, b"{}")
 
 
+class ReengageMockServer(ThreadingHTTPServer):
+    daemon_threads = False
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), ReengageMockHandler)
+        self.lock = threading.Lock()
+        self.records: list[dict] = []
+
+    def record(self, item: dict) -> None:
+        with self.lock:
+            self.records.append(item)
+
+
+class ReengageMockHandler(BaseHTTPRequestHandler):
+    server: ReengageMockServer
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format, *args) -> None:
+        pass
+
+    def respond(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload, allow_nan=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+        self.close_connection = True
+
+    def do_GET(self) -> None:
+        if self.path == "/health":
+            self.respond(200, {
+                "status": "ok",
+                "loaded": True,
+                "styles": {"balanced": {"loaded": True}},
+            })
+            return
+        self.respond(404, {})
+
+    def do_POST(self) -> None:
+        if self.path != "/v1/boss/policy/decide":
+            self.respond(404, {})
+            return
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            req = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            self.respond(400, {})
+            return
+        obs = req.get("observation") or []
+        area_available = len(obs) == 26 and float(obs[25]) > 0.5
+        payload = {
+            "protocol_version": "1.0",
+            "request_id": req.get("request_id", ""),
+            "sequence": req.get("sequence", 0),
+            "schema_version": 4,
+            "model_id": "mock_reengage_v1",
+            "style_id": "balanced",
+            "reason": "mock_force_area" if area_available else "mock_wait_area",
+            "inference_milliseconds": 0.1,
+            "actionable": area_available,
+            "action_id": 8 if area_available else None,
+            **({"action_name": "UnblockableAreaSkill"} if area_available else {}),
+        }
+        self.server.record({
+            "sequence": req.get("sequence"),
+            "normalized_distance": float(obs[2]) if len(obs) > 2 else None,
+            "area_available": area_available,
+            "actionable": area_available,
+            "action_id": payload["action_id"],
+        })
+        self.respond(200, payload)
+
+
 def wait_for_service(serve_url: str, proc: subprocess.Popen, timeout: float = 35.0) -> dict:
     deadline = time.monotonic() + timeout
     last_error = None
@@ -217,8 +293,13 @@ def wait_for_service(serve_url: str, proc: subprocess.Popen, timeout: float = 35
     raise RuntimeError(f"serve.py failed to become healthy within {timeout}s (last_error={last_error})")
 
 
-def read_episode_telemetry(episode_id: str) -> dict | None:
-    path = PROJECT_ROOT / "Saved/AesirTelemetry/BossEpisodes" / f"{episode_id}.json"
+def read_episode_telemetry(
+    episode_id: str,
+    telemetry_dir: Path | None = None,
+    include_decisions: bool = False,
+) -> dict | None:
+    base_dir = telemetry_dir or (PROJECT_ROOT / "Saved/AesirTelemetry/BossEpisodes")
+    path = base_dir / f"{episode_id}.json"
     if not path.is_file():
         return None
     raw = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -226,7 +307,7 @@ def read_episode_telemetry(episode_id: str) -> dict | None:
     decisions = raw.get("decisions", [])
     action_counts = Counter(int(d.get("action_id", -1)) for d in decisions if d.get("action_id") is not None)
     eval_ms = [float(d.get("policy_evaluation_milliseconds", 0.0)) for d in decisions]
-    return {
+    result = {
         "file": str(path),
         "schema_version": raw.get("observation_schema_version"),
         "summary": summary,
@@ -236,6 +317,9 @@ def read_episode_telemetry(episode_id: str) -> dict | None:
         "mean_policy_eval_ms": round(statistics.mean(eval_ms), 3) if eval_ms else 0.0,
         "max_policy_eval_ms": round(max(eval_ms), 3) if eval_ms else 0.0,
     }
+    if include_decisions:
+        result["decisions"] = decisions
+    return result
 
 
 def run_ue_case(
@@ -245,26 +329,31 @@ def run_ue_case(
     smoke_cmd: str,
     extra_args: list[str],
     timeout: int = 300,
+    package: Path | None = None,
+    user_dir: Path | None = None,
 ) -> tuple[int | None, str, list[str]]:
     env = os.environ.copy()
     env.update(AESIR_NPC_BASE_URL="http://127.0.0.1:9", AESIR_NPC_SAVE_ID="disabled-baseline")
     env.pop("AESIR_NPC_BEARER_TOKEN", None)
-    command = [
-        str(executable),
-        str(PROJECT_ROOT / "AesirWarden.uproject"),
+    command = [str(executable)]
+    if package is None:
+        command += [str(PROJECT_ROOT / "AesirWarden.uproject"), "-game", "-NoLiveCoding"]
+    command += [
         "/Game/Main",
         "-unattended",
         "-nop4",
         "-nosound",
-        "-NoLiveCoding",
         "-NoSplash",
-        "-game",
         "-RenderOffscreen",
         "-windowed",
         "-ForceRes",
         "-ResX=1280",
         "-ResY=720",
         f"-AbsLog={log_path}",
+    ]
+    if user_dir is not None:
+        command.append(f"-UserDir={user_dir}")
+    command += [
         f"-ExecCmds={OFFSCREEN_EXEC_CMDS},{smoke_cmd}",
         *extra_args,
     ]
@@ -273,7 +362,7 @@ def run_ue_case(
         with console_path.open("wb") as console:
             exit_code = subprocess.run(
                 command,
-                cwd=PROJECT_ROOT,
+                cwd=package or PROJECT_ROOT,
                 env=env,
                 stdout=console,
                 stderr=subprocess.STDOUT,
@@ -299,18 +388,27 @@ def run_smoke_combat_case(
     extra_args: list[str],
     expected_policy_source: str,
     require_rl_model: str | None = None,
+    package: Path | None = None,
 ) -> dict:
     log_path = output_dir / f"{name}.log"
     console_path = output_dir / f"{name}.console.log"
+    user_dir = (output_dir / f"{name}_UEUser") if package is not None else None
+    telemetry_dir = (user_dir / "Saved/AesirTelemetry/BossEpisodes") if user_dir is not None else None
     started = time.monotonic()
     exit_code, text, markers = run_ue_case(
-        executable, log_path, console_path, f"Aesir.Match.Smoke {smoke_case}", extra_args
+        executable,
+        log_path,
+        console_path,
+        f"Aesir.Match.Smoke {smoke_case}",
+        extra_args,
+        package=package,
+        user_dir=user_dir,
     )
     end_lines = [line for line in markers if "MATCH_MAIN_SMOKE_COMBAT_END:" in line]
     pass_lines = [line for line in markers if f"MATCH_MAIN_SMOKE_PASS: case={smoke_case}" in line]
     fail_lines = [line for line in markers if "MATCH_MAIN_SMOKE_FAIL:" in line]
     episode_id = extract_kv(end_lines[-1]).get("episode") if end_lines else None
-    telemetry = read_episode_telemetry(episode_id) if episode_id else None
+    telemetry = read_episode_telemetry(episode_id, telemetry_dir=telemetry_dir) if episode_id else None
 
     passed = (
         exit_code == 0
@@ -347,11 +445,14 @@ def run_rl_fallback_case(
     output_dir: Path,
     serve_url: str,
     expected_model_id: str,
+    package: Path | None = None,
 ) -> dict:
     proxy = FallbackFaultProxy(serve_url, healthy_forwards=3)
     proxy_url = f"http://127.0.0.1:{proxy.server_port}"
     proxy_thread = threading.Thread(target=proxy.serve_forever, daemon=True)
     proxy_thread.start()
+    user_dir = (output_dir / "RLFallback_UEUser") if package is not None else None
+    telemetry_dir = (user_dir / "Saved/AesirTelemetry/BossEpisodes") if user_dir is not None else None
     started = time.monotonic()
     try:
         log_path = output_dir / "RLFallback.log"
@@ -362,6 +463,8 @@ def run_rl_fallback_case(
             console_path,
             "Aesir.Match.Smoke RLFallback",
             ["-AesirBossPolicy=RL", f"-AesirBossServiceUrl={proxy_url}", RL_TIMEOUT_ARG],
+            package=package,
+            user_dir=user_dir,
         )
     finally:
         proxy.shutdown()
@@ -376,8 +479,8 @@ def run_rl_fallback_case(
     fb_kv = extract_kv(fallback_lines[-1]) if fallback_lines else {}
     initial_ep = fb_kv.get("initial_episode")
     fallback_ep = fb_kv.get("fallback_episode")
-    initial_tel = read_episode_telemetry(initial_ep) if initial_ep else None
-    fallback_tel = read_episode_telemetry(fallback_ep) if fallback_ep else None
+    initial_tel = read_episode_telemetry(initial_ep, telemetry_dir=telemetry_dir) if initial_ep else None
+    fallback_tel = read_episode_telemetry(fallback_ep, telemetry_dir=telemetry_dir) if fallback_ep else None
 
     forwarded_ok = [r for r in proxy.records if r.get("mode") == "forwarded" and r.get("status") == 200]
     injected_503 = [r for r in proxy.records if r.get("mode") == "injected_503" and r.get("status") == 503]
@@ -416,14 +519,118 @@ def run_rl_fallback_case(
     }
 
 
+def run_rl_reengage_case(
+    executable: Path,
+    output_dir: Path,
+    package: Path | None = None,
+) -> dict:
+    mock = ReengageMockServer()
+    mock_url = f"http://127.0.0.1:{mock.server_port}"
+    mock_thread = threading.Thread(target=mock.serve_forever, daemon=True)
+    mock_thread.start()
+    user_dir = (output_dir / "RLReengage_UEUser") if package is not None else None
+    telemetry_dir = (user_dir / "Saved/AesirTelemetry/BossEpisodes") if user_dir is not None else None
+    started = time.monotonic()
+    try:
+        log_path = output_dir / "RLReengage.log"
+        console_path = output_dir / "RLReengage.console.log"
+        exit_code, _, markers = run_ue_case(
+            executable,
+            log_path,
+            console_path,
+            "Aesir.Match.Smoke RLReengage",
+            ["-AesirBossPolicy=RL", f"-AesirBossServiceUrl={mock_url}", RL_TIMEOUT_ARG],
+            timeout=150,
+            package=package,
+            user_dir=user_dir,
+        )
+    finally:
+        mock.shutdown()
+        mock.server_close()
+        mock_thread.join(timeout=5)
+
+    reengage_lines = [line for line in markers if "MATCH_MAIN_SMOKE_REENGAGE:" in line]
+    pass_lines = [line for line in markers if "MATCH_MAIN_SMOKE_PASS: case=RLReengage" in line]
+    fail_lines = [line for line in markers if "MATCH_MAIN_SMOKE_FAIL:" in line]
+    kv = extract_kv(reengage_lines[-1]) if reengage_lines else {}
+    episode_id = kv.get("episode")
+    telemetry = (
+        read_episode_telemetry(episode_id, telemetry_dir=telemetry_dir, include_decisions=True)
+        if episode_id
+        else None
+    )
+
+    decisions = (telemetry or {}).get("decisions") or []
+    far_substituted = [
+        d for d in decisions
+        if len(d.get("observation") or []) > 2
+        and float(d["observation"][2]) * 2000.0 > 900.0
+        and d.get("policy_requested_action_id") == 8
+        and d.get("action_id") == 4
+        and d.get("action_result") == "Accepted"
+    ]
+    close_preserved = [
+        d for d in decisions
+        if len(d.get("observation") or []) > 2
+        and float(d["observation"][2]) * 2000.0 <= 900.0
+        and "policy_requested_action_id" not in d
+        and d.get("action_id") == 8
+        and d.get("action_result") == "Accepted"
+    ]
+    initial_dist = float(kv.get("initial_distance", "0"))
+    min_dist = float(kv.get("min_distance", "99999"))
+    boss_moved = float(kv.get("boss_moved", "0"))
+    passed = (
+        exit_code == 0
+        and len(pass_lines) == 1
+        and not fail_lines
+        and initial_dist > 900.0
+        and min_dist < 900.0
+        and boss_moved >= 100.0
+        and telemetry is not None
+        and telemetry["schema_version"] == 4
+        and telemetry["use_ability_count"] == 0
+        and telemetry["summary"].get("result") == "Aborted"
+        and telemetry["summary"].get("policy_source") == "ReinforcementLearning"
+        and telemetry["summary"].get("policy_identifier") == "mock_reengage_v1"
+        and len(far_substituted) >= 1
+        and len(close_preserved) >= 1
+    )
+    print(
+        f"RLReengage: {'PASS' if passed else 'FAIL'} episode={episode_id} "
+        f"init_dist={initial_dist:.1f} min_dist={min_dist:.1f} moved={boss_moved:.1f} "
+        f"far_sub={len(far_substituted)} close_area={len(close_preserved)}",
+        flush=True,
+    )
+    return {
+        "name": "RLReengage",
+        "exit_code": exit_code,
+        "duration_wall_seconds": round(time.monotonic() - started, 3),
+        "log": str(log_path),
+        "markers": markers,
+        "episode_id": episode_id,
+        "initial_distance_cm": initial_dist,
+        "min_distance_cm": min_dist,
+        "boss_moved_cm": boss_moved,
+        "far_substituted_count": len(far_substituted),
+        "close_preserved_count": len(close_preserved),
+        "mock_records": mock.records,
+        "telemetry": {k: v for k, v in telemetry.items() if k != "decisions"} if telemetry else None,
+        "passed": passed,
+    }
+
+
 def run_retry_rl_case(
     executable: Path,
     output_dir: Path,
     serve_url: str,
     expected_model_id: str,
+    package: Path | None = None,
 ) -> dict:
     log_path = output_dir / "RetryRL.log"
     console_path = output_dir / "RetryRL.console.log"
+    user_dir = (output_dir / "RetryRL_UEUser") if package is not None else None
+    telemetry_dir = (user_dir / "Saved/AesirTelemetry/BossEpisodes") if user_dir is not None else None
     started = time.monotonic()
     exit_code, text, markers = run_ue_case(
         executable,
@@ -431,10 +638,12 @@ def run_retry_rl_case(
         console_path,
         "Aesir.Match.RetrySmoke",
         ["-AesirBossPolicy=RL", f"-AesirBossServiceUrl={serve_url}", RL_TIMEOUT_ARG],
+        package=package,
+        user_dir=user_dir,
     )
     pass_lines = [line for line in markers if "MATCH_RETRY_SMOKE_PASS: retries=2 returned_to_menu=true restarted=true defeats=3 unique_episodes=4" in line]
     fail_lines = [line for line in markers if "MATCH_RETRY_SMOKE_FAIL:" in line]
-    episodes = read_retry_episodes(markers)
+    episodes = read_retry_episodes(markers, telemetry_dir=telemetry_dir)
 
     defeated_rounds_ok = all(
         item["telemetry"] is not None
@@ -470,7 +679,7 @@ def run_retry_rl_case(
     }
 
 
-def read_retry_episodes(markers: list[str]) -> list[dict]:
+def read_retry_episodes(markers: list[str], telemetry_dir: Path | None = None) -> list[dict]:
     episodes = []
     for line in markers:
         if "MATCH_RETRY_SMOKE_EPISODE:" not in line:
@@ -482,13 +691,21 @@ def read_retry_episodes(markers: list[str]) -> list[dict]:
             "episode": episode_id,
             "policy": fields.get("policy"),
             "style": fields.get("style"),
-            "telemetry": read_episode_telemetry(episode_id) if episode_id else None,
+            "telemetry": read_episode_telemetry(episode_id, telemetry_dir=telemetry_dir) if episode_id else None,
         })
     return episodes
 
 
-def run_adaptation_case(executable: Path, output_dir: Path, serve_url: str, style_models: dict) -> dict:
+def run_adaptation_case(
+    executable: Path,
+    output_dir: Path,
+    serve_url: str,
+    style_models: dict,
+    package: Path | None = None,
+) -> dict:
     log_path = output_dir / "Adaptation.log"
+    user_dir = (output_dir / "Adaptation_UEUser") if package is not None else None
+    telemetry_dir = (user_dir / "Saved/AesirTelemetry/BossEpisodes") if user_dir is not None else None
     started = time.monotonic()
     exit_code, _, markers = run_ue_case(
         executable,
@@ -496,8 +713,10 @@ def run_adaptation_case(executable: Path, output_dir: Path, serve_url: str, styl
         output_dir / "Adaptation.console.log",
         "Aesir.Match.RetrySmoke Adaptation",
         ["-AesirBossPolicy=RL", f"-AesirBossServiceUrl={serve_url}", RL_TIMEOUT_ARG],
+        package=package,
+        user_dir=user_dir,
     )
-    episodes = read_retry_episodes(markers)
+    episodes = read_retry_episodes(markers, telemetry_dir=telemetry_dir)
     expected_styles = ("balanced", "aggressive")
     pass_lines = [line for line in markers if "MATCH_RETRY_SMOKE_PASS:" in line and "adaptation=true" in line]
     fail_lines = [line for line in markers if "MATCH_RETRY_SMOKE_FAIL:" in line]
@@ -589,6 +808,7 @@ def run_spar_comparison(
     serve_url: str,
     expected_model_id: str,
     seeds: list[int],
+    package: Path | None = None,
 ) -> dict:
     results = {"BT": [], "RL": []}
     for policy_label, policy_flag, extra in (
@@ -606,6 +826,7 @@ def run_spar_comparison(
                     extra_args=[*extra, f"-AesirSparSeed={seed}"],
                     expected_policy_source=policy_flag,
                     require_rl_model=expected_model_id if policy_label == "RL" else None,
+                    package=package,
                 )
                 spar_lines = [line for line in run["markers"] if "MATCH_MAIN_SMOKE_SPAR_END:" in line]
                 if spar_lines:
@@ -651,29 +872,44 @@ def git_dirty_assets() -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, default=ENGINE_DEFAULT)
+    parser.add_argument("--package", type=Path, help="staged Windows Development root containing AesirWarden/Binaries")
     parser.add_argument("--ai-repo", type=Path, default=AI_REPO_DEFAULT)
     parser.add_argument("--ai-python", type=Path, default=None)
-    parser.add_argument("--only", choices=("BTCombat", "RLCombat", "RLFallback", "RetryRL", "Spar", "Adaptation"))
+    parser.add_argument("--only", choices=("BTCombat", "RLCombat", "RLFallback", "RLReengage", "RetryRL", "Spar", "Adaptation"))
     parser.add_argument("--spar-seeds", default="1001,1002")
     args = parser.parse_args()
 
-    executable = args.engine.resolve() / "Engine/Binaries/Win64/UnrealEditor.exe"
+    package = args.package.resolve() if args.package else None
+    if package is not None:
+        executable = package / "AesirWarden/Binaries/Win64/AesirWarden.exe"
+        paks = package / "AesirWarden/Content/Paks"
+        if not paks.is_dir() or not any(paks.iterdir()):
+            parser.error(f"package must contain cooked AesirWarden/Content/Paks: {package}")
+    else:
+        executable = args.engine.resolve() / "Engine/Binaries/Win64/UnrealEditor.exe"
     ai_repo = args.ai_repo.resolve()
     ai_python = (args.ai_python or (ai_repo / ".venv/Scripts/python.exe")).resolve()
     serve_script = ai_repo / "scripts/rl/boss/serve.py"
-    if not executable.is_file() or not ai_python.is_file() or not serve_script.is_file():
-        parser.error("UnrealEditor.exe, ai-python, and aesir-ai-service/scripts/rl/boss/serve.py must exist")
+    if not executable.is_file():
+        parser.error(f"executable must exist: {executable}")
+
+    selected = (args.only,) if args.only else ("RLReengage", "BTCombat", "RLCombat", "RLFallback", "RetryRL", "Spar")
+    needs_serve = selected != ("RLReengage",)
+    if needs_serve and (not ai_python.is_file() or not serve_script.is_file()):
+        parser.error("ai-python and aesir-ai-service/scripts/rl/boss/serve.py must exist")
 
     seeds = [int(item.strip()) for item in args.spar_seeds.split(",") if item.strip()]
     output_dir = PROJECT_ROOT / "Saved/Verification/BossRLMain" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     output_dir.mkdir(parents=True, exist_ok=False)
 
     dirty_assets_before = git_dirty_assets()
-    serve_port = free_loopback_port()
-    serve_url = f"http://127.0.0.1:{serve_port}"
+    serve_port = free_loopback_port() if needs_serve else None
+    serve_url = f"http://127.0.0.1:{serve_port}" if serve_port is not None else None
     serve_log = output_dir / "serve.log"
     summary: dict[str, object] = {
         "started_utc": utc_now(),
+        "package": str(package) if package else None,
+        "executable": str(executable),
         "serve_url": serve_url,
         "output_dir": str(output_dir),
         "dirty_assets_before": dirty_assets_before,
@@ -682,34 +918,39 @@ def main() -> int:
     }
 
     serve_proc = None
-    serve_file = serve_log.open("wb")
+    serve_file = serve_log.open("wb") if needs_serve else None
     try:
-        serve_proc = subprocess.Popen(
-            [str(ai_python), str(serve_script), "--host", "127.0.0.1", "--port", str(serve_port)],
-            cwd=ai_repo,
-            stdout=serve_file,
-            stderr=subprocess.STDOUT,
-            creationflags=PROCESS_FLAGS,
-        )
-        health = wait_for_service(serve_url, serve_proc)
-        if health.get("simulation_revision") != "boss-sim-007" or health.get("reward_revision") != "boss-reward-005":
-            raise RuntimeError(f"Unexpected service revisions: {health}")
-        warmup_status, warmup_resp = http_json(f"{serve_url}/v1/boss/policy/decide", warmup_payload(), timeout=10.0)
-        if warmup_status != 200 or not warmup_resp.get("actionable"):
-            raise RuntimeError(f"Service warmup failed: status={warmup_status} resp={warmup_resp}")
+        expected_model_id = None
+        styles: dict = {}
+        if needs_serve:
+            serve_proc = subprocess.Popen(
+                [str(ai_python), str(serve_script), "--host", "127.0.0.1", "--port", str(serve_port)],
+                cwd=ai_repo,
+                stdout=serve_file,
+                stderr=subprocess.STDOUT,
+                creationflags=PROCESS_FLAGS,
+            )
+            health = wait_for_service(serve_url, serve_proc)
+            if health.get("simulation_revision") != "boss-sim-007" or health.get("reward_revision") != "boss-reward-005":
+                raise RuntimeError(f"Unexpected service revisions: {health}")
+            warmup_status, warmup_resp = http_json(f"{serve_url}/v1/boss/policy/decide", warmup_payload(), timeout=10.0)
+            if warmup_status != 200 or not warmup_resp.get("actionable"):
+                raise RuntimeError(f"Service warmup failed: status={warmup_status} resp={warmup_resp}")
 
-        expected_model_id = str(health["model_id"])
-        summary["service_health"] = health
-        summary["warmup_response"] = warmup_resp
+            expected_model_id = str(health["model_id"])
+            summary["service_health"] = health
+            summary["warmup_response"] = warmup_resp
+            styles = health.get("styles") or {}
+            if not args.only and all(style in styles for style in ("balanced", "aggressive", "defensive")):
+                selected += ("Adaptation",)
 
-        selected = (args.only,) if args.only else ("BTCombat", "RLCombat", "RLFallback", "RetryRL", "Spar")
-        styles = health.get("styles") or {}
-        if not args.only and all(style in styles for style in ("balanced", "aggressive", "defensive")):
-            selected += ("Adaptation",)
         cases: dict[str, object] = {}
+        if "RLReengage" in selected:
+            cases["RLReengage"] = run_rl_reengage_case(executable, output_dir, package=package)
         if "BTCombat" in selected:
             cases["BTCombat"] = run_smoke_combat_case(
-                "BTCombat", "BTCombat", executable, output_dir, ["-AesirBossPolicy=BT"], "BehaviorTree"
+                "BTCombat", "BTCombat", executable, output_dir, ["-AesirBossPolicy=BT"], "BehaviorTree",
+                package=package,
             )
         if "RLCombat" in selected:
             cases["RLCombat"] = run_smoke_combat_case(
@@ -720,13 +961,20 @@ def main() -> int:
                 ["-AesirBossPolicy=RL", f"-AesirBossServiceUrl={serve_url}", RL_TIMEOUT_ARG],
                 "ReinforcementLearning",
                 require_rl_model=expected_model_id,
+                package=package,
             )
         if "RLFallback" in selected:
-            cases["RLFallback"] = run_rl_fallback_case(executable, output_dir, serve_url, expected_model_id)
+            cases["RLFallback"] = run_rl_fallback_case(
+                executable, output_dir, serve_url, expected_model_id, package=package
+            )
         if "RetryRL" in selected:
-            cases["RetryRL"] = run_retry_rl_case(executable, output_dir, serve_url, expected_model_id)
+            cases["RetryRL"] = run_retry_rl_case(
+                executable, output_dir, serve_url, expected_model_id, package=package
+            )
         if "Spar" in selected:
-            cases["Spar"] = run_spar_comparison(executable, output_dir, serve_url, expected_model_id, seeds)
+            cases["Spar"] = run_spar_comparison(
+                executable, output_dir, serve_url, expected_model_id, seeds, package=package
+            )
         if "Adaptation" in selected:
             for style in ("balanced", "aggressive", "defensive"):
                 if style not in styles:
@@ -738,7 +986,7 @@ def main() -> int:
                         or response.get("model_id") != styles[style].get("model_id")
                         or not response.get("actionable") or response.get("action_id") == 6):
                     raise RuntimeError(f"{style} warmup failed: status={status} response={response}")
-            cases["Adaptation"] = run_adaptation_case(executable, output_dir, serve_url, styles)
+            cases["Adaptation"] = run_adaptation_case(executable, output_dir, serve_url, styles, package=package)
 
         summary["cases"] = cases
         dirty_assets_after = git_dirty_assets()
@@ -756,7 +1004,8 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 serve_proc.kill()
                 serve_proc.wait()
-        serve_file.close()
+        if serve_file is not None:
+            serve_file.close()
         summary["finished_utc"] = utc_now()
         report_path = output_dir / "summary.json"
         report_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

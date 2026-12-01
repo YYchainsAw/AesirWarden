@@ -114,6 +114,9 @@ struct AESIRWARDEN_API FAesirBossDecisionRecord
 
 	UPROPERTY(BlueprintReadOnly, Category = "Aesir|AI|Boss|Telemetry")
 	float Reward = 0.0f;
+
+	// Present when the runtime substitutes a different action for the policy's request.
+	TOptional<EAesirBossAction> PolicyRequestedAction;
 };
 
 USTRUCT(BlueprintType)

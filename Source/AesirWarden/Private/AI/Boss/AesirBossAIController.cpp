@@ -22,6 +22,13 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
+namespace
+{
+// Leave room for the player to close during the montage. Main sparring still had hits
+// from starts up to about 8.4 m, while repeated casts at 9.1 m caused a stalemate.
+constexpr double UnblockableAreaApproachDistanceCm = 900.0;
+}
+
 AAesirBossAIController::AAesirBossAIController()
 {
 	BossActionComponent =
@@ -95,6 +102,14 @@ FAesirBossActionOutcome AAesirBossAIController::ExecuteBossPolicyDecision(
 	float PolicyEvaluationMilliseconds,
 	const FAesirBossObservation& Observation)
 {
+	const APawn* Boss = GetPawn();
+	if (Action == EAesirBossAction::UnblockableAreaSkill && IsValid(Boss) && IsValid(Target) &&
+		FVector::DistSquared(Boss->GetActorLocation(), Target->GetActorLocation()) >
+			FMath::Square(UnblockableAreaApproachDistanceCm) &&
+		IsValid(BossActionComponent) && BossActionComponent->CanExecuteAction(EAesirBossAction::Pursue, Target))
+	{
+		return ExecuteBossDecisionInternal(EAesirBossAction::Pursue, Target, PolicyEvaluationMilliseconds, Observation, Action);
+	}
 	return ExecuteBossDecisionInternal(
 		Action,
 		Target,
@@ -106,7 +121,8 @@ FAesirBossActionOutcome AAesirBossAIController::ExecuteBossDecisionInternal(
 	EAesirBossAction Action,
 	AActor* Target,
 	float PolicyEvaluationMilliseconds,
-	const FAesirBossObservation& Observation)
+	const FAesirBossObservation& Observation,
+	TOptional<EAesirBossAction> PolicyRequestedAction)
 {
 	if (bWaitingForLevelStart || bMatchCombatEnded)
 	{
@@ -166,6 +182,7 @@ FAesirBossActionOutcome AAesirBossAIController::ExecuteBossDecisionInternal(
 		Record.PolicySource = ActivePolicySource;
 		Record.Observation = Observation;
 		Record.Outcome = Outcome;
+		Record.PolicyRequestedAction = PolicyRequestedAction;
 		Record.PolicyEvaluationMilliseconds =
 			FMath::Max(PolicyEvaluationMilliseconds, 0.0f);
 		Record.ActionRequestMilliseconds =

@@ -125,6 +125,10 @@ TSharedPtr<FJsonObject> BuildDecisionJson(
 	Json->SetStringField(
 		TEXT("action"),
 		GetActionName(Record.Outcome.Action));
+	if (Record.PolicyRequestedAction.IsSet())
+	{
+		Json->SetNumberField(TEXT("policy_requested_action_id"), static_cast<uint8>(Record.PolicyRequestedAction.GetValue()));
+	}
 	Json->SetStringField(
 		TEXT("action_result"),
 		GetActionResultName(Record.Outcome.Result));

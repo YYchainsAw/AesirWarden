@@ -6,11 +6,13 @@
 #include "Abilities/AesirAttributeSet.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
+#include "AI/Boss/AesirBossActionComponent.h"
 #include "AI/Boss/AesirBossAIController.h"
 #include "AI/Boss/AesirBossPolicyClientComponent.h"
 #include "AI/Boss/AesirBossTelemetryComponent.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "BrainComponent.h"
+#include "Characters/Enemy/AesirEnemyCharacter.h"
 #include "Characters/Player/AesirPlayerCharacter.h"
 #include "Combat/AesirHealthComponent.h"
 #include "Components/Button.h"
@@ -103,6 +105,7 @@ private:
 		return RunCase == TEXT("BTCombat") ||
 			RunCase == TEXT("RLCombat") ||
 			RunCase == TEXT("RLFallback") ||
+			RunCase == TEXT("RLReengage") ||
 			IsSparRun();
 	}
 
@@ -247,6 +250,52 @@ private:
 			{
 				bPlaced = AesirMainSparring::PlacePlayer(Player, BossCharacter, PlacementDistance);
 			}
+			else if (RunCase == TEXT("RLReengage"))
+			{
+				const float PlayerHalfHeight = Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+				const float BossHalfHeight = BossCharacter->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+				FCollisionQueryParams GroundTraceParams(SCENE_QUERY_STAT(AesirReengageGround), false);
+				GroundTraceParams.AddIgnoredActor(Boss);
+				GroundTraceParams.AddIgnoredActor(Player);
+
+				for (const float CandidateDistance : { 960.0f, 980.0f, 1000.0f, 950.0f })
+				{
+					for (const float YawDeg : { 0.0f, 15.0f, -15.0f, 30.0f, -30.0f, 45.0f, -45.0f, 60.0f, -60.0f, 90.0f, -90.0f, 120.0f, -120.0f, 150.0f, -150.0f, 180.0f })
+					{
+						const FVector Dir = Forward.RotateAngleAxis(YawDeg, FVector::UpVector).GetSafeNormal2D();
+						FVector Candidate = Boss->GetActorLocation() + Dir * CandidateDistance;
+						FHitResult GroundHit;
+						if (World->LineTraceSingleByChannel(
+							GroundHit,
+							Candidate + FVector(0.0f, 0.0f, 600.0f),
+							Candidate - FVector(0.0f, 0.0f, 600.0f),
+							ECC_WorldStatic,
+							GroundTraceParams))
+						{
+							Candidate.Z = GroundHit.ImpactPoint.Z + PlayerHalfHeight + 2.0f;
+						}
+						else
+						{
+							Candidate.Z += PlayerHalfHeight - BossHalfHeight;
+						}
+						if (!Player->TeleportTo(Candidate, (-Dir).Rotation()))
+						{
+							continue;
+						}
+						const float Dist3D = FVector::Dist(Boss->GetActorLocation(), Player->GetActorLocation());
+						if (Dist3D > 920.0f && BossAI->LineOfSightTo(Player))
+						{
+							bPlaced = true;
+							PlacementDistance = Dist3D;
+							break;
+						}
+					}
+					if (bPlaced)
+					{
+						break;
+					}
+				}
+			}
 			else
 			{
 				FVector CombatStart = Boss->GetActorLocation() + Forward * PlacementDistance;
@@ -256,7 +305,16 @@ private:
 			}
 			if (!bPlaced)
 			{
-				return Finish(TEXT("Collision prevented placement at the Boss encounter test position."));
+				return Finish(TEXT("Collision or missing line of sight prevented placement at the Boss encounter test position."));
+			}
+			if (RunCase == TEXT("RLReengage"))
+			{
+				ReengageInitialBossLocation = Boss->GetActorLocation();
+				ReengageInitialDistance = FVector::Dist(Boss->GetActorLocation(), Player->GetActorLocation());
+				ReengageMinDistance = ReengageInitialDistance;
+				ReengageMaxBossDisplacement = 0.0f;
+				bObservedCrossedBelow900 = false;
+				bObservedCloseAreaSkill = false;
 			}
 			Controller->SetControlRotation((-Forward).Rotation());
 			InitialPlayerHealth = ASC->GetNumericAttribute(HealthAttribute);
@@ -303,7 +361,7 @@ private:
 					return Finish(TEXT("BTCombat requires the authored Behavior Tree policy."));
 				}
 			}
-			else if (RunCase == TEXT("RLCombat") || RunCase == TEXT("RLFallback"))
+			else if (RunCase == TEXT("RLCombat") || RunCase == TEXT("RLFallback") || RunCase == TEXT("RLReengage"))
 			{
 				if (StartedSource != EAesirBossPolicySource::ReinforcementLearning || !Policy || !Policy->IsRunning())
 				{
@@ -404,6 +462,46 @@ private:
 			return Finish(TEXT("Behavior Tree stopped unexpectedly during live BT combat."));
 		}
 
+		if (RunCase == TEXT("RLReengage"))
+		{
+			const float CurrentDistance = FVector::Dist(Boss->GetActorLocation(), Player->GetActorLocation());
+			ReengageMinDistance = FMath::Min(ReengageMinDistance, CurrentDistance);
+			ReengageMaxBossDisplacement = FMath::Max(
+				ReengageMaxBossDisplacement,
+				static_cast<float>(FVector::Dist2D(Boss->GetActorLocation(), ReengageInitialBossLocation)));
+			if (CurrentDistance < 900.0f)
+			{
+				bObservedCrossedBelow900 = true;
+			}
+			const UAesirBossActionComponent* ActionComp = BossAI->GetBossActionComponent();
+			if (bObservedCrossedBelow900 && CurrentDistance <= 900.0f && ActionComp &&
+				ActionComp->IsActionActive(EAesirBossAction::UnblockableAreaSkill))
+			{
+				bObservedCloseAreaSkill = true;
+			}
+			if (bObservedCrossedBelow900 && ReengageMaxBossDisplacement >= 100.0f && bObservedCloseAreaSkill)
+			{
+				BossController->StopBossForMatchResult(EAesirBossEpisodeResult::Aborted);
+				const FAesirBossEpisodeSummary FinalSummary = Telemetry->GetEpisodeSummary();
+				const FString EpisodeFile = TelemetryEpisodeFile(EpisodeId);
+				if (FinalSummary.DecisionCount <= 0 || FinalSummary.AcceptedActionCount <= 0 ||
+					bDamageSourceFailed || IFileManager::Get().FileSize(*EpisodeFile) <= 0)
+				{
+					return Finish(TEXT("RLReengage completed without exported telemetry or accepted decisions."));
+				}
+				UE_LOG(LogAesirWarden, Display,
+					TEXT("MATCH_MAIN_SMOKE_REENGAGE: initial_distance=%.1f min_distance=%.1f boss_moved=%.1f decisions=%d accepted=%d rejected=%d episode=%s"),
+					ReengageInitialDistance, ReengageMinDistance, ReengageMaxBossDisplacement,
+					FinalSummary.DecisionCount, FinalSummary.AcceptedActionCount, FinalSummary.RejectedActionCount, *EpisodeId);
+				UE_LOG(LogAesirWarden, Display,
+					TEXT("MATCH_MAIN_SMOKE_COMBAT_END: case=RLReengage episode=%s policy_source=%d policy_id=%s decisions=%d accepted=%d rejected=%d damage_dealt=%.1f damage_received=%.1f verified_boss_damage=%.1f telemetry=%s"),
+					*EpisodeId, static_cast<int32>(FinalSummary.PolicySource), *FinalSummary.PolicyIdentifier,
+					FinalSummary.DecisionCount, FinalSummary.AcceptedActionCount, FinalSummary.RejectedActionCount,
+					FinalSummary.DamageDealt, FinalSummary.DamageReceived, VerifiedBossDamage, *EpisodeFile);
+				return Finish();
+			}
+		}
+
 		if (IsSparRun())
 			SparringPlayer.Tick(GameMode->GetMatchBoss(), Controller);
 
@@ -418,8 +516,9 @@ private:
 				Summary.RejectedActionCount, Summary.DamageDealt, Summary.DamageReceived,
 				static_cast<int32>(Summary.PolicySource), bBrainRunning ? 1 : 0, Policy->IsRunning() ? 1 : 0);
 		}
-		return Now - CombatStartedAt > 180.0
-			? Finish(TEXT("Combat smoke did not reach a natural terminal result within 180 seconds; inspect combat progress and telemetry."))
+		const double CombatLimitSeconds = (RunCase == TEXT("RLReengage")) ? 45.0 : 180.0;
+		return Now - CombatStartedAt > CombatLimitSeconds
+			? Finish(TEXT("Combat smoke did not reach a natural terminal result within the combat time limit; inspect combat progress and telemetry."))
 			: true;
 	}
 
@@ -688,6 +787,12 @@ private:
 	double LastCombatReportAt = 0.0;
 	uint64 DeathFrame = 0;
 	int32 ResultEvents = 0;
+	FVector ReengageInitialBossLocation = FVector::ZeroVector;
+	float ReengageInitialDistance = 0.0f;
+	float ReengageMinDistance = 0.0f;
+	float ReengageMaxBossDisplacement = 0.0f;
+	bool bObservedCrossedBelow900 = false;
+	bool bObservedCloseAreaSkill = false;
 	bool bSkippedOpening = false;
 	bool bFinished = false;
 };
@@ -696,7 +801,7 @@ TSharedPtr<FRun> ActiveRun;
 
 FAutoConsoleCommandWithWorldAndArgs RunCommand(
 	TEXT("Aesir.Match.Smoke"),
-	TEXT("Aesir.Match.Smoke Victory|Defeat|MenuQuit|VictoryQuit|DefeatQuit|BTCombat|RLCombat|RLFallback|SparAggressive|SparBalanced|SparDefensive. Verify Main results, Quit buttons or Boss combat."),
+	TEXT("Aesir.Match.Smoke Victory|Defeat|MenuQuit|VictoryQuit|DefeatQuit|BTCombat|RLCombat|RLFallback|RLReengage|SparAggressive|SparBalanced|SparDefensive. Verify Main results, Quit buttons or Boss combat."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		if (GIsEditor || !World || World->WorldType != EWorldType::Game)
@@ -711,7 +816,7 @@ FAutoConsoleCommandWithWorldAndArgs RunCommand(
 		}
 		const TArray<FString> Cases = {
 			TEXT("Victory"), TEXT("Defeat"), TEXT("MenuQuit"), TEXT("VictoryQuit"), TEXT("DefeatQuit"),
-			TEXT("BTCombat"), TEXT("RLCombat"), TEXT("RLFallback"),
+			TEXT("BTCombat"), TEXT("RLCombat"), TEXT("RLFallback"), TEXT("RLReengage"),
 			TEXT("SparAggressive"), TEXT("SparBalanced"), TEXT("SparDefensive")
 		};
 		const FString* RunCase = Args.Num() == 1 ? Cases.FindByPredicate([&Args](const FString& Candidate)
@@ -720,7 +825,7 @@ FAutoConsoleCommandWithWorldAndArgs RunCommand(
 		}) : nullptr;
 		if (!RunCase)
 		{
-			UE_LOG(LogAesirWarden, Error, TEXT("MATCH_MAIN_SMOKE_FAIL: expected Victory, Defeat, MenuQuit, VictoryQuit, DefeatQuit, BTCombat, RLCombat, RLFallback, SparAggressive, SparBalanced or SparDefensive."));
+			UE_LOG(LogAesirWarden, Error, TEXT("MATCH_MAIN_SMOKE_FAIL: expected Victory, Defeat, MenuQuit, VictoryQuit, DefeatQuit, BTCombat, RLCombat, RLFallback, RLReengage, SparAggressive, SparBalanced or SparDefensive."));
 			FPlatformMisc::RequestExitWithStatus(false, 1);
 			return;
 		}

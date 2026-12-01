@@ -97,7 +97,8 @@ private:
 		EAesirBossAction Action,
 		AActor* Target,
 		float PolicyEvaluationMilliseconds,
-		const FAesirBossObservation& Observation);
+		const FAesirBossObservation& Observation,
+		TOptional<EAesirBossAction> PolicyRequestedAction = {});
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly,
 		Category = "Aesir|AI|Boss",
