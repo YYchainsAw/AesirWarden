@@ -26,9 +26,10 @@ namespace
 UAesirBTService_UpdateBossState::UAesirBTService_UpdateBossState()
 {
 	NodeName = TEXT("Update Boss State");
-	Interval = 0.2f;
+	Interval = 0.1f;
 	RandomDeviation = 0.0f;
 	bCreateNodeInstance = true;
+	bCallTickOnSearchStart = true;
 
 	INIT_SERVICE_NODE_NOTIFY_FLAGS();
 }

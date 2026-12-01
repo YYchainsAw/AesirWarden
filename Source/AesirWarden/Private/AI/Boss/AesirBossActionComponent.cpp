@@ -58,6 +58,29 @@ FAesirBossActionOutcome UAesirBossActionComponent::TryExecuteAction(
 	return Resolve(EAesirBossActionResult::Accepted);
 }
 
+bool UAesirBossActionComponent::CancelAction(
+	EAesirBossAction Action)
+{
+	const TSubclassOf<UGameplayAbility>* AbilityClass =
+		ActionAbilities.Find(Action);
+	UAbilitySystemComponent* AbilitySystem = ResolveAbilitySystem();
+
+	if (!AbilityClass || !AbilityClass->Get() || !IsValid(AbilitySystem))
+	{
+		return false;
+	}
+
+	FGameplayAbilitySpec* AbilitySpec =
+		AbilitySystem->FindAbilitySpecFromClass(*AbilityClass);
+	if (!AbilitySpec || !AbilitySpec->IsActive())
+	{
+		return false;
+	}
+
+	AbilitySystem->CancelAbilityHandle(AbilitySpec->Handle);
+	return true;
+}
+
 bool UAesirBossActionComponent::CanExecuteAction(
 	EAesirBossAction Action,
 	AActor* Target) const
