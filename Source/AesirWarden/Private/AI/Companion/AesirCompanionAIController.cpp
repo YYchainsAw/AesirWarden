@@ -304,7 +304,13 @@ void AAesirCompanionAIController::ResetExplorationCommand(bool bResumeDefaultBeh
 			if (bResumeDefaultBehavior)
 				Brain->ResumeLogic(TEXT("Player exploration command cleared"));
 			else
+			{
 				Brain->StopLogic(TEXT("Exploration command context ended"));
+				if (Brain->IsPaused())
+				{
+					Brain->ResumeLogic(TEXT("Exploration command pause cleared"));
+				}
+			}
 		}
 		bOwnsExplorationBrainPause = false;
 	}
@@ -333,9 +339,15 @@ void AAesirCompanionAIController::HandleFlowStateChanged(EAesirLevelFlowState, E
 		NewState == EAesirLevelFlowState::MainMenu || NewState == EAesirLevelFlowState::OpeningCinematic;
 	if (NewState == EAesirLevelFlowState::Exploration || NewState == EAesirLevelFlowState::BossCombat)
 	{
-		// Restarting also clears a pause left behind by a completed exploration command.
+		// StopLogic does not clear UBehaviorTreeComponent::bIsPaused or Blackboard observer pause state.
 		if (UBrainComponent* Brain = GetBrainComponent())
+		{
 			Brain->StopLogic(TEXT("Level phase changed"));
+			if (Brain->IsPaused())
+			{
+				Brain->ResumeLogic(TEXT("Level phase pause cleared"));
+			}
+		}
 		StartDefaultBehavior();
 	}
 	else
