@@ -237,6 +237,21 @@ bool UCompanionChatSubsystem::IsExplorationActive() const
 	return true; // Maps without a director are exploration sandboxes.
 }
 
+bool UCompanionChatSubsystem::IsCombatFlowActive() const
+{
+	UWorld* World = GetWorld();
+	if (!IsValid(World) || !World->IsGameWorld()) { return false; }
+	if (const AAesirCombatPrototypeGameMode* Mode = World->GetAuthGameMode<AAesirCombatPrototypeGameMode>())
+	{
+		if (Mode->GetMatchResult() != EAesirMatchResult::None) { return false; }
+	}
+	for (TActorIterator<AAesirLevelFlowDirector> It(World); It; ++It)
+	{
+		if (IsValid(*It)) { return It->GetFlowState() == EAesirLevelFlowState::BossCombat; }
+	}
+	return false;
+}
+
 bool UCompanionChatSubsystem::RefreshLocalContext()
 {
 	if (bInvalidating) { return false; }
@@ -250,7 +265,7 @@ bool UCompanionChatSubsystem::RefreshLocalContext()
 	UWorld* World = GetWorld();
 	APawn* Player = IsValid(World) ? UGameplayStatics::GetPlayerPawn(World, 0) : nullptr;
 	AAesirCompanionCharacter* Companion = nullptr;
-	if (IsExplorationActive() || bCombatHandoff)
+	if (IsExplorationActive() || IsCombatFlowActive() || bCombatHandoff)
 	{
 		for (TActorIterator<AAesirCompanionCharacter> It(World); It; ++It)
 		{
@@ -288,7 +303,7 @@ bool UCompanionChatSubsystem::RefreshLocalContext()
 bool UCompanionChatSubsystem::TickHeartbeat(float)
 {
 	if (!RefreshLocalContext()) { return true; }
-	if (bCombatHandoff) { return true; }
+	if (bCombatHandoff || !IsExplorationActive()) { return true; }
 	if (!PendingSteps.IsEmpty()) { PumpQueue(); }
 	const double Now = FPlatformTime::Seconds();
 	if (Now >= NextHeartbeatAt && !ActiveStep.IsValid() && PendingSteps.IsEmpty() &&
@@ -337,7 +352,7 @@ bool UCompanionChatSubsystem::SendChatMessage(const FString& Text)
 		UCompanionCombatSubsystem* Combat = GetGameInstance()->GetSubsystem<UCompanionCombatSubsystem>();
 		return Combat ? Combat->SendCombatMessage(Trimmed) : Reject(TEXT("COMBAT_UNAVAILABLE"), TEXT("队友战斗会话不可用，请稍后重新发送。"));
 	}
-	if (!RefreshLocalContext())
+	if (!RefreshLocalContext() || !IsExplorationActive())
 	{
 		return Reject(TEXT("EXPLORATION_CONTEXT_UNAVAILABLE"), TEXT("当前无法对话：请在探索阶段选择存活的队友。"));
 	}
@@ -366,7 +381,7 @@ bool UCompanionChatSubsystem::SendChatMessage(const FString& Text)
 
 void UCompanionChatSubsystem::PumpQueue()
 {
-	if (bConnecting || ActiveStep.IsValid() || bReconnectRequired || UncertainStep.IsValid() || PendingSteps.IsEmpty() || !bContextActive) { return; }
+	if (bConnecting || ActiveStep.IsValid() || bReconnectRequired || UncertainStep.IsValid() || PendingSteps.IsEmpty() || !bContextActive || !IsExplorationActive()) { return; }
 	if (!IsServiceUrl(ServiceBaseUrl) || !IsCompanionId(SelectedCompanionId))
 	{
 		FailSession(TEXT("队友服务配置无效：远程服务需要 HTTPS，本地开发使用回环 HTTP 地址。")); return;
@@ -568,7 +583,7 @@ bool UCompanionChatSubsystem::RetryLastMessage()
 	{
 		return GetGameInstance()->GetSubsystem<UCompanionCombatSubsystem>()->RetryLastCombatRequest();
 	}
-	if (!RefreshLocalContext() || !UncertainStep.IsValid() || ActiveStep.IsValid() || UncertainStep->Generation != ContextGeneration) { return false; }
+	if (!RefreshLocalContext() || !IsExplorationActive() || !UncertainStep.IsValid() || ActiveStep.IsValid() || UncertainStep->Generation != ContextGeneration) { return false; }
 	ActiveStep = UncertainStep;
 	UncertainStep.Reset();
 	SendAgentStep(ActiveStep);

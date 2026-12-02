@@ -193,6 +193,7 @@ private:
 	void CompleteStep(TSharedPtr<FPendingStep> Step);
 	bool RefreshLocalContext();
 	bool IsExplorationActive() const;
+	bool IsCombatFlowActive() const;
 	void InvalidateSession(bool bEndRun, bool bPreserveRun = false);
 	void FailSession(const FString& Message);
 	void HandleWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
