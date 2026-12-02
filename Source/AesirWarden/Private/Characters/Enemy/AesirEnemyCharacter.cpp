@@ -11,9 +11,11 @@
 #include "Abilities/AesirAttributeSet.h"
 #include "Tags/AesirGameplayTags.h"
 #include "Combat/AesirCombatComponent.h"
+#include "Combat/AesirCombatFeedbackSubsystem.h"
 #include "Combat/AesirCombatStateComponent.h"
 #include "Combat/AesirHealthComponent.h"
 #include "Combat/AesirPoiseComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -219,6 +221,49 @@ void AAesirEnemyCharacter::BeginPlay()
 			this,
 			&AAesirEnemyCharacter::HandleDeath);
 	}
+	if (IsValid(CombatComponent))
+	{
+		if (GetRootComponent())
+		{
+			UPointLightComponent* Light = NewObject<UPointLightComponent>(this, TEXT("BossTelegraphLight"));
+			Light->SetMobility(EComponentMobility::Movable);
+			Light->SetCastShadows(false);
+			Light->SetVisibility(false);
+			Light->SetupAttachment(GetRootComponent());
+			Light->SetRelativeLocation(FVector(45.0f, 0.0f, 75.0f));
+			Light->RegisterComponent();
+			TelegraphLight = Light;
+		}
+		TelegraphStartedHandle = CombatComponent->OnAttackTelegraphStarted.AddUObject(
+			this,
+			&AAesirEnemyCharacter::HandleAttackTelegraphStarted);
+		TelegraphEndedHandle = CombatComponent->OnAttackTelegraphEnded.AddUObject(
+			this,
+			&AAesirEnemyCharacter::HandleAttackTelegraphEnded);
+	}
+}
+
+void AAesirEnemyCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (IsValid(CombatComponent))
+	{
+		if (TelegraphStartedHandle.IsValid())
+		{
+			CombatComponent->OnAttackTelegraphStarted.Remove(TelegraphStartedHandle);
+		}
+		if (TelegraphEndedHandle.IsValid())
+		{
+			CombatComponent->OnAttackTelegraphEnded.Remove(TelegraphEndedHandle);
+		}
+	}
+	TelegraphStartedHandle.Reset();
+	TelegraphEndedHandle.Reset();
+	if (UPointLightComponent* Light = TelegraphLight.Get(); IsValid(Light))
+	{
+		Light->DestroyComponent();
+	}
+	TelegraphLight.Reset();
+	Super::EndPlay(EndPlayReason);
 }
 
 void AAesirEnemyCharacter::HandlePoiseBroken()
@@ -228,11 +273,21 @@ void AAesirEnemyCharacter::HandlePoiseBroken()
 	if (!CombatStateComponent->SetCombatState(
 		EAesirCombatState::Stunned))
 		return;
+
+	HandleAttackTelegraphEnded();
 	
 	if (IsValid(CombatComponent))
 		CombatComponent->CancelAttack();
 
 	GetCharacterMovement()->StopMovementImmediately();
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UAesirCombatFeedbackSubsystem* Feedback = World->GetSubsystem<UAesirCombatFeedbackSubsystem>())
+		{
+			Feedback->TriggerPoiseBreakFeedback(this, nullptr);
+		}
+	}
 
 	GetWorldTimerManager().SetTimer(
 		StunTimerHandle,
@@ -247,12 +302,64 @@ void AAesirEnemyCharacter::HandleDeath(AController* InstigatedBy, AActor* Damage
 	if (!IsValid(CombatStateComponent)) return;
 
 	GetWorldTimerManager().ClearTimer(StunTimerHandle);
+	HandleAttackTelegraphEnded();
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UAesirCombatFeedbackSubsystem* Feedback = World->GetSubsystem<UAesirCombatFeedbackSubsystem>())
+		{
+			Feedback->ClearActorHitStop(this);
+		}
+	}
 
 	if (IsValid(CombatComponent))
 		CombatComponent->CancelAttack();
 
 	GetCharacterMovement()->StopMovementImmediately();
 	CombatStateComponent->SetCombatState(EAesirCombatState::Dead);
+}
+
+void AAesirEnemyCharacter::HandleAttackTelegraphStarted(
+	EAesirAttackType AttackType,
+	EAesirGuardInteraction GuardInteraction)
+{
+	UPointLightComponent* Light = TelegraphLight.Get();
+	if (!IsValid(Light) || IsDead())
+	{
+		return;
+	}
+
+	switch (GuardInteraction)
+	{
+	case EAesirGuardInteraction::Unblockable:
+		Light->SetLightColor(FLinearColor(1.0f, 0.08f, 0.06f));
+		Light->SetIntensity(14000.0f);
+		Light->SetAttenuationRadius(520.0f);
+		break;
+
+	case EAesirGuardInteraction::PerfectGuardRequired:
+		Light->SetLightColor(FLinearColor(1.0f, 0.63f, 0.10f));
+		Light->SetIntensity(9000.0f);
+		Light->SetAttenuationRadius(400.0f);
+		break;
+
+	case EAesirGuardInteraction::Blockable:
+	default:
+		Light->SetLightColor(FLinearColor(0.84f, 0.91f, 1.0f));
+		Light->SetIntensity(3500.0f);
+		Light->SetAttenuationRadius(260.0f);
+		break;
+	}
+
+	Light->SetVisibility(true);
+}
+
+void AAesirEnemyCharacter::HandleAttackTelegraphEnded()
+{
+	if (UPointLightComponent* Light = TelegraphLight.Get(); IsValid(Light))
+	{
+		Light->SetVisibility(false);
+	}
 }
 
 void AAesirEnemyCharacter::EndStun()

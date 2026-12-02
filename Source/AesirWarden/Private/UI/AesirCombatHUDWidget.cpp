@@ -8,14 +8,19 @@
 #include "AbilitySystemComponent.h"
 #include "AI/Boss/AesirBossAIController.h"
 #include "Blueprint/WidgetTree.h"
+#include "Combat/AesirCombatComponent.h"
+#include "Combat/AesirCombatFeedbackSubsystem.h"
 #include "Combat/AesirHealthComponent.h"
 #include "Combat/AesirTargetingComponent.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
+#include "Components/SafeZone.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -93,6 +98,74 @@ void UAesirCombatHUDWidget::ResolveWidgets()
 	BossHealthBar = Cast<UProgressBar>(GetWidgetFromName(TEXT("PB_BossHealth")));
 	BossNameText = Cast<UTextBlock>(GetWidgetFromName(TEXT("Txt_BossName")));
 	AbilityPanel = Cast<UHorizontalBox>(GetWidgetFromName(TEXT("HB_Abilities")));
+	BossTelegraphText = Cast<UTextBlock>(GetWidgetFromName(TEXT("Txt_BossTelegraph")));
+	CombatCalloutText = Cast<UTextBlock>(GetWidgetFromName(TEXT("Txt_CombatCallout")));
+}
+
+void UAesirCombatHUDWidget::EnsureOverlayLabels()
+{
+	if (!WidgetTree)
+	{
+		return;
+	}
+
+	UCanvasPanel* RootCanvas = Cast<UCanvasPanel>(GetWidgetFromName(TEXT("HUDCanvas")));
+	if (!RootCanvas)
+	{
+		if (USafeZone* SafeZone = Cast<USafeZone>(WidgetTree->RootWidget))
+		{
+			RootCanvas = Cast<UCanvasPanel>(SafeZone->GetContent());
+		}
+		else
+		{
+			RootCanvas = Cast<UCanvasPanel>(WidgetTree->RootWidget);
+		}
+	}
+	if (!RootCanvas)
+	{
+		return;
+	}
+
+	UFont* Font = LoadObject<UFont>(nullptr, TEXT("/Game/Aesir/UI/Fonts/F_MenuSerif.F_MenuSerif"), nullptr, LOAD_NoWarn);
+	if (!Font)
+	{
+		Font = LoadObject<UFont>(nullptr, TEXT("/Engine/EngineFonts/Roboto.Roboto"));
+	}
+
+	auto CreateOverlayLabel = [this, RootCanvas, Font](
+		FName Name, int32 FontSize, FVector2D Anchor, FVector2D Alignment, FVector2D Position, FVector2D Size)
+	{
+		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), Name);
+		Label->bIsVariable = false;
+		FSlateFontInfo FontInfo(Font, FontSize, TEXT("Regular"));
+		FontInfo.OutlineSettings.OutlineSize = 2;
+		FontInfo.OutlineSettings.OutlineColor = FLinearColor(0.01f, 0.01f, 0.015f, 0.95f);
+		Label->SetFont(FontInfo);
+		Label->SetJustification(ETextJustify::Center);
+		Label->SetShadowOffset(FVector2D(0.0f, 1.5f));
+		Label->SetShadowColorAndOpacity(FLinearColor(0.0f, 0.0f, 0.0f, 0.75f));
+		Label->SetVisibility(ESlateVisibility::Collapsed);
+
+		UCanvasPanelSlot* Slot = RootCanvas->AddChildToCanvas(Label);
+		Slot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
+		Slot->SetAlignment(Alignment);
+		Slot->SetPosition(Position);
+		Slot->SetSize(Size);
+		return Label;
+	};
+
+	if (!BossTelegraphText.IsValid())
+	{
+		BossTelegraphText = CreateOverlayLabel(
+			TEXT("Txt_BossTelegraph"), 24, FVector2D(0.5f, 0.0f), FVector2D(0.5f, 0.0f),
+			FVector2D(0.0f, 152.0f), FVector2D(520.0f, 40.0f));
+	}
+	if (!CombatCalloutText.IsValid())
+	{
+		CombatCalloutText = CreateOverlayLabel(
+			TEXT("Txt_CombatCallout"), 26, FVector2D(0.5f, 0.72f), FVector2D(0.5f, 0.5f),
+			FVector2D(0.0f, 0.0f), FVector2D(420.0f, 44.0f));
+	}
 }
 
 void UAesirCombatHUDWidget::NativePreConstruct()
@@ -117,17 +190,34 @@ void UAesirCombatHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	ResolveWidgets();
+	EnsureOverlayLabels();
 	RebuildAbilitySlots();
 	RefreshHUDSources();
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().SetTimer(RefreshTimer, this, &UAesirCombatHUDWidget::RefreshHUDSources, 0.1f, true);
+		if (UAesirCombatFeedbackSubsystem* Feedback = World->GetSubsystem<UAesirCombatFeedbackSubsystem>())
+		{
+			CombatCalloutHandle = Feedback->OnCombatCallout.AddUObject(
+				this, &UAesirCombatHUDWidget::HandleCombatCallout);
+		}
 	}
 }
 
 void UAesirCombatHUDWidget::NativeDestruct()
 {
-	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(RefreshTimer);
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(RefreshTimer);
+		if (CombatCalloutHandle.IsValid())
+		{
+			if (UAesirCombatFeedbackSubsystem* Feedback = World->GetSubsystem<UAesirCombatFeedbackSubsystem>())
+			{
+				Feedback->OnCombatCallout.Remove(CombatCalloutHandle);
+			}
+			CombatCalloutHandle.Reset();
+		}
+	}
 	UnbindPlayer();
 	UnbindBoss();
 	Super::NativeDestruct();
@@ -179,10 +269,12 @@ void UAesirCombatHUDWidget::UnbindPlayer()
 void UAesirCombatHUDWidget::BindBoss(AActor* Boss)
 {
 	UAbilitySystemComponent* ASC = IsValid(Boss) ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Boss) : nullptr;
-	if (DisplayedBoss.Get() == Boss && BossASC.Get() == ASC) return;
+	UAesirCombatComponent* Combat = IsValid(Boss) ? Boss->FindComponentByClass<UAesirCombatComponent>() : nullptr;
+	if (DisplayedBoss.Get() == Boss && BossASC.Get() == ASC && BossCombat.Get() == Combat) return;
 	UnbindBoss();
 	DisplayedBoss = Boss;
 	BossASC = ASC;
+	BossCombat = Combat;
 	if (ASC)
 	{
 		for (const FGameplayAttribute& Attribute : AesirHUD::BossAttributes())
@@ -191,10 +283,30 @@ void UAesirCombatHUDWidget::BindBoss(AActor* Boss)
 				this, &UAesirCombatHUDWidget::HandleBossAttributeChanged));
 		}
 	}
+	if (Combat)
+	{
+		BossTelegraphStartedHandle = Combat->OnAttackTelegraphStarted.AddUObject(
+			this, &UAesirCombatHUDWidget::HandleBossTelegraphStarted);
+		BossTelegraphEndedHandle = Combat->OnAttackTelegraphEnded.AddUObject(
+			this, &UAesirCombatHUDWidget::HandleBossTelegraphEnded);
+	}
 }
 
 void UAesirCombatHUDWidget::UnbindBoss()
 {
+	if (UAesirCombatComponent* Combat = BossCombat.Get())
+	{
+		if (BossTelegraphStartedHandle.IsValid())
+		{
+			Combat->OnAttackTelegraphStarted.Remove(BossTelegraphStartedHandle);
+		}
+		if (BossTelegraphEndedHandle.IsValid())
+		{
+			Combat->OnAttackTelegraphEnded.Remove(BossTelegraphEndedHandle);
+		}
+	}
+	BossTelegraphStartedHandle.Reset();
+	BossTelegraphEndedHandle.Reset();
 	if (UAbilitySystemComponent* ASC = BossASC.Get())
 	{
 		const TArray<FGameplayAttribute> Attributes = AesirHUD::BossAttributes();
@@ -204,8 +316,10 @@ void UAesirCombatHUDWidget::UnbindBoss()
 		}
 	}
 	BossAttributeHandles.Reset();
+	BossCombat.Reset();
 	BossASC.Reset();
 	DisplayedBoss.Reset();
+	HandleBossTelegraphEnded();
 }
 
 void UAesirCombatHUDWidget::SetBossTarget(AActor* Target, FText DisplayName)
@@ -314,13 +428,78 @@ void UAesirCombatHUDWidget::RefreshBossVitals()
 void UAesirCombatHUDWidget::NativeTick(const FGeometry& MyGeometry, float DeltaSeconds)
 {
 	Super::NativeTick(MyGeometry, DeltaSeconds);
-	if (!PlayerHealthBar || !PlayerHealthTrail) return;
-	HealthTrailDelay = FMath::Max(0.0f, HealthTrailDelay - DeltaSeconds);
-	if (HealthTrailDelay <= 0.0f)
+	if (PlayerHealthBar && PlayerHealthTrail)
 	{
-		HealthTrailRatio = FMath::FInterpConstantTo(HealthTrailRatio, PlayerHealthBar->GetPercent(), DeltaSeconds, 0.65f);
-		PlayerHealthTrail->SetPercent(HealthTrailRatio);
+		HealthTrailDelay = FMath::Max(0.0f, HealthTrailDelay - DeltaSeconds);
+		if (HealthTrailDelay <= 0.0f)
+		{
+			HealthTrailRatio = FMath::FInterpConstantTo(HealthTrailRatio, PlayerHealthBar->GetPercent(), DeltaSeconds, 0.65f);
+			PlayerHealthTrail->SetPercent(HealthTrailRatio);
+		}
 	}
+
+	if (UTextBlock* Callout = CombatCalloutText.Get(); IsValid(Callout) && CombatCalloutTimeRemaining > 0.0f)
+	{
+		CombatCalloutTimeRemaining = FMath::Max(0.0f, CombatCalloutTimeRemaining - DeltaSeconds);
+		Callout->SetRenderOpacity(FMath::Clamp(CombatCalloutTimeRemaining / 0.25f, 0.0f, 1.0f));
+		if (CombatCalloutTimeRemaining <= 0.0f)
+		{
+			Callout->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
+}
+
+void UAesirCombatHUDWidget::HandleBossTelegraphStarted(
+	EAesirAttackType AttackType, EAesirGuardInteraction GuardInteraction)
+{
+	UTextBlock* Telegraph = BossTelegraphText.Get();
+	if (!IsValid(Telegraph))
+	{
+		return;
+	}
+
+	if (GuardInteraction == EAesirGuardInteraction::Unblockable)
+	{
+		Telegraph->SetText(LOCTEXT("UnblockableTelegraph", "危 · 不可格挡"));
+		Telegraph->SetColorAndOpacity(FSlateColor(FLinearColor(1.0f, 0.20f, 0.14f, 1.0f)));
+		Telegraph->SetVisibility(ESlateVisibility::HitTestInvisible);
+		return;
+	}
+
+	if (GuardInteraction == EAesirGuardInteraction::PerfectGuardRequired)
+	{
+		Telegraph->SetText(AttackType == EAesirAttackType::GapCloser
+			? LOCTEXT("GapCloserTelegraph", "突进 · 需弹反")
+			: LOCTEXT("HeavyTelegraph", "强攻 · 需弹反"));
+		Telegraph->SetColorAndOpacity(FSlateColor(FLinearColor(1.0f, 0.72f, 0.18f, 1.0f)));
+		Telegraph->SetVisibility(ESlateVisibility::HitTestInvisible);
+		return;
+	}
+
+	Telegraph->SetVisibility(ESlateVisibility::Collapsed);
+}
+
+void UAesirCombatHUDWidget::HandleBossTelegraphEnded()
+{
+	if (UTextBlock* Telegraph = BossTelegraphText.Get(); IsValid(Telegraph))
+	{
+		Telegraph->SetVisibility(ESlateVisibility::Collapsed);
+	}
+}
+
+void UAesirCombatHUDWidget::HandleCombatCallout(const FText& CalloutText, FLinearColor Color, float Duration)
+{
+	UTextBlock* Callout = CombatCalloutText.Get();
+	if (!IsValid(Callout) || Duration <= 0.0f)
+	{
+		return;
+	}
+
+	Callout->SetText(CalloutText);
+	Callout->SetColorAndOpacity(FSlateColor(Color));
+	Callout->SetRenderOpacity(1.0f);
+	Callout->SetVisibility(ESlateVisibility::HitTestInvisible);
+	CombatCalloutTimeRemaining = Duration;
 }
 
 void UAesirCombatHUDWidget::RebuildAbilitySlots()

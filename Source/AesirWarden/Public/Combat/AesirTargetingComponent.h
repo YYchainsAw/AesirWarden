@@ -38,6 +38,9 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Aesir|Targeting",
 	meta = (ClampMin = "100.0"))
 	float LockOnRadius = 1500.0f;
+
+	/** Outer hysteresis threshold so brief evades near edge distance do not drop lock-on. */
+	float LockOnBreakRadius = 2200.0f;
 	
 	UPROPERTY(EditDefaultsOnly, Category="Aesir|Targeting",
 	meta=(ClampMin="0.0", ClampMax="1.0"))

@@ -9,12 +9,15 @@
 #include "AesirCombatHUDWidget.generated.h"
 
 class UAbilitySystemComponent;
+class UAesirCombatComponent;
 class UHorizontalBox;
 class UProgressBar;
 class UTextBlock;
 class UTexture2D;
 class UWidgetTree;
 struct FOnAttributeChangeData;
+enum class EAesirAttackType : uint8;
+enum class EAesirGuardInteraction : uint8;
 
 /** Only configured, implemented abilities get a visible slot. No placeholder mana/stamina. */
 USTRUCT(BlueprintType)
@@ -97,6 +100,7 @@ protected:
 
 private:
 	void ResolveWidgets();
+	void EnsureOverlayLabels();
 	void BindPlayer(APawn* Pawn);
 	void BindBoss(AActor* Boss);
 	void UnbindPlayer();
@@ -107,10 +111,14 @@ private:
 	void RefreshAbilitySlots();
 	void HandlePlayerAttributeChanged(const FOnAttributeChangeData& Data);
 	void HandleBossAttributeChanged(const FOnAttributeChangeData& Data);
+	void HandleBossTelegraphStarted(EAesirAttackType AttackType, EAesirGuardInteraction GuardInteraction);
+	void HandleBossTelegraphEnded();
+	void HandleCombatCallout(const FText& CalloutText, FLinearColor Color, float Duration);
 
 	TWeakObjectPtr<APawn> BoundPlayer;
 	TWeakObjectPtr<UAbilitySystemComponent> PlayerASC;
 	TWeakObjectPtr<UAbilitySystemComponent> BossASC;
+	TWeakObjectPtr<UAesirCombatComponent> BossCombat;
 	TWeakObjectPtr<AActor> PinnedBoss;
 	TWeakObjectPtr<AActor> DisplayedBoss;
 	FText PinnedBossName;
@@ -120,8 +128,12 @@ private:
 	float LastHealthRatio = 0.0f;
 	float HealthTrailRatio = 0.0f;
 	float HealthTrailDelay = 0.0f;
+	float CombatCalloutTimeRemaining = 0.0f;
 	TArray<FDelegateHandle> PlayerAttributeHandles;
 	TArray<FDelegateHandle> BossAttributeHandles;
+	FDelegateHandle BossTelegraphStartedHandle;
+	FDelegateHandle BossTelegraphEndedHandle;
+	FDelegateHandle CombatCalloutHandle;
 	FTimerHandle RefreshTimer;
 
 	// Resolved by name instead of generated variables so existing BP health graphs remain compatible.
@@ -151,4 +163,7 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UHorizontalBox> AbilityPanel;
+
+	TWeakObjectPtr<UTextBlock> BossTelegraphText;
+	TWeakObjectPtr<UTextBlock> CombatCalloutText;
 };

@@ -4,6 +4,7 @@
 #include "Characters/Player/AesirPlayerCharacter.h"
 
 #include "Combat/AesirCombatComponent.h"
+#include "Combat/AesirCombatFeedbackSubsystem.h"
 #include "Abilities/GameplayAbilityTypes.h"
 #include "EnhancedInputComponent.h"
 #include "TimerManager.h"
@@ -11,6 +12,7 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Camera/CameraComponent.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "Characters/Enemy/AesirEnemyCharacter.h"
 #include "Combat/AesirCombatStateComponent.h"
 #include "Combat/AesirHealthComponent.h"
@@ -187,6 +189,10 @@ void AAesirPlayerCharacter::DoLook(float Yaw, float Pitch)
 
 	if (bLockedOn)
 	{
+		if (!FMath::IsNearlyZero(Pitch))
+		{
+			LockOnManualPitchHoldRemaining = LockOnManualPitchHoldSeconds;
+		}
 		// 锁定时水平角由目标控制，只保留手动俯仰。
 		Super::DoLook(0.0f, Pitch * LockOnPitchInputScale);
 		return;
@@ -516,6 +522,17 @@ void AAesirPlayerCharacter::HandleGASHealthChanged(
 void AAesirPlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	if (USpringArmComponent* Boom = GetCameraBoom())
+	{
+		BaseCameraArmLength = Boom->TargetArmLength;
+		BaseCameraSocketOffset = Boom->SocketOffset;
+		if (bEnableLockOnCameraLag && !Boom->bEnableCameraLag)
+		{
+			Boom->bEnableCameraLag = true;
+			Boom->CameraLagSpeed = 12.0f;
+			Boom->CameraLagMaxDistance = 60.0f;
+		}
+	}
 	ApplyDesiredGait();
 	InitializeCameraOcclusion();
 	
@@ -656,6 +673,24 @@ void AAesirPlayerCharacter::Tick(float DeltaSeconds)
 		TargetingComponent->IsLockedOn() &&
 		!IsGASDead() && !IsCameraGuideActive();
 
+	if (USpringArmComponent* Boom = GetCameraBoom())
+	{
+		const float TargetArm = bShouldAssistCamera
+			? BaseCameraArmLength + LockOnCameraArmLengthBonus
+			: BaseCameraArmLength;
+		const float TargetSocketZ = bShouldAssistCamera
+			? BaseCameraSocketOffset.Z + LockOnCameraSocketZBonus
+			: BaseCameraSocketOffset.Z;
+		Boom->TargetArmLength = FMath::FInterpTo(
+			Boom->TargetArmLength, TargetArm, DeltaSeconds, LockOnCameraArmInterpSpeed);
+		FVector SocketOffset = Boom->SocketOffset;
+		SocketOffset.Z = FMath::FInterpTo(
+			SocketOffset.Z, TargetSocketZ, DeltaSeconds, LockOnCameraArmInterpSpeed);
+		Boom->SocketOffset = SocketOffset;
+	}
+
+	LockOnManualPitchHoldRemaining = FMath::Max(0.0f, LockOnManualPitchHoldRemaining - DeltaSeconds);
+
 	if (!bShouldAssistCamera)
 		return;
 	
@@ -669,7 +704,7 @@ void AAesirPlayerCharacter::Tick(float DeltaSeconds)
 
 	DirectionToTarget.Z = 0.0f;
 
-	if (!DirectionToTarget.IsNearlyZero())
+	if (EvadeState == EAesirEvadeState::None && !bIsHitStunned && !DirectionToTarget.IsNearlyZero())
 	{
 		const FRotator DesiredFacing =
 			DirectionToTarget.Rotation();
@@ -696,28 +731,41 @@ void AAesirPlayerCharacter::Tick(float DeltaSeconds)
 		TargetCenter,
 		TargetExtent);
 
-	const FVector TargetPoint = TargetCenter;
+	FVector FocusPoint = TargetCenter + FVector(0.0f, 0.0f, TargetExtent.Z * 0.15f);
+	const float Dist2D = FVector::Dist2D(GetActorLocation(), Target->GetActorLocation());
+	if (LockOnCloseDistanceBlendCm > 1.0f && Dist2D < LockOnCloseDistanceBlendCm)
+	{
+		const float Alpha = FMath::Clamp(Dist2D / LockOnCloseDistanceBlendCm, 0.25f, 1.0f);
+		const FVector MidPoint = 0.5f * (GetActorLocation() + FVector(0.0f, 0.0f, 80.0f) + FocusPoint);
+		FocusPoint = FMath::Lerp(MidPoint, FocusPoint, Alpha);
+	}
 
 	const FVector CameraLocation =
 		GetFollowCamera()->GetComponentLocation();
 
-	FRotator DesiredCameraRotation =
-		(TargetPoint - CameraLocation).Rotation();
-
-	DesiredCameraRotation.Pitch = FMath::Clamp(
-		OwnerController->GetControlRotation().Pitch,
-		LockOnMinPitch,
-		LockOnMaxPitch);
-
-	DesiredCameraRotation.Roll = 0.0f;
-
-	const FRotator NewCameraRotation = FMath::RInterpTo(
-		OwnerController->GetControlRotation(),
-		DesiredCameraRotation,
+	const FRotator LookAtRot =
+		(FocusPoint - CameraLocation).Rotation();
+	const FRotator CurrentControl = OwnerController->GetControlRotation();
+	const FRotator YawInterp = FMath::RInterpTo(
+		CurrentControl,
+		FRotator(CurrentControl.Pitch, LookAtRot.Yaw, 0.0f),
 		DeltaSeconds,
 		LockOnCameraRotationSpeed);
 
-	OwnerController->SetControlRotation(NewCameraRotation);
+	float NewPitch = FMath::Clamp(
+		FMath::UnwindDegrees(CurrentControl.Pitch),
+		LockOnMinPitch,
+		LockOnMaxPitch);
+	if (LockOnManualPitchHoldRemaining <= 0.0f)
+	{
+		const float DesiredPitch = FMath::Clamp(
+			FMath::UnwindDegrees(LookAtRot.Pitch) + LockOnPitchOffsetDegrees,
+			LockOnMinPitch,
+			LockOnMaxPitch);
+		NewPitch = FMath::FInterpTo(NewPitch, DesiredPitch, DeltaSeconds, LockOnCameraPitchInterpSpeed);
+	}
+
+	OwnerController->SetControlRotation(FRotator(NewPitch, YawInterp.Yaw, 0.0f));
 }
 
 void AAesirPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -1460,6 +1508,14 @@ void AAesirPlayerCharacter::HandlePlayerDeath(AController* InstigatedBy, AActor*
 	SetAnimRootMotionTranslationScale(1.0f);
 	ActiveEvadeMontage = nullptr;
 	EvadeState = EAesirEvadeState::None;
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UAesirCombatFeedbackSubsystem* Feedback = World->GetSubsystem<UAesirCombatFeedbackSubsystem>())
+		{
+			Feedback->ClearActorHitStop(this);
+		}
+	}
 
 	UGameplayStatics::SetGlobalTimeDilation(
 		this,
