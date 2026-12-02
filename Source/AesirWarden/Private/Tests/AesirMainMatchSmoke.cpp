@@ -21,6 +21,7 @@
 #include "Containers/Ticker.h"
 #include "CoreGlobals.h"
 #include "Engine/Engine.h"
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Framework/AesirCombatPrototypeGameMode.h"
@@ -39,6 +40,7 @@
 #include "Misc/Guid.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "Services/Boss/AesirBossProcessSubsystem.h"
 #include "Tags/AesirGameplayTags.h"
 #include "Tests/AesirMainSparringPlayer.h"
 #include "UI/AesirCombatResultWidget.h"
@@ -702,7 +704,12 @@ private:
 	bool Tick(float)
 	{
 		if (bDamageSourceFailed) return Finish(TEXT("Player health loss was not fully attributed to the designated Boss Damage effect."));
-		if (!World.IsValid() || FPlatformTime::Seconds() - StartedAt > (IsCombatRun() ? 270.0 : 90.0))
+		const UGameInstance* GameInstance = World.IsValid() ? World->GetGameInstance() : nullptr;
+		const UAesirBossProcessSubsystem* ManagedHost = GameInstance
+			? GameInstance->GetSubsystem<UAesirBossProcessSubsystem>() : nullptr;
+		const bool bManagedHost = ManagedHost && ManagedHost->IsEnabled();
+		const double TotalTimeoutSeconds = IsCombatRun() ? (bManagedHost ? 420.0 : 270.0) : 90.0;
+		if (!World.IsValid() || FPlatformTime::Seconds() - StartedAt > TotalTimeoutSeconds)
 		{
 			return Finish(TEXT("Timed out waiting for Main, the result page/default focus or a rendered screenshot."));
 		}
@@ -723,6 +730,11 @@ private:
 			UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Menus, UAesirMainMenuWidget::StaticClass(), true);
 			const UWidget* Start = Menus.Num() == 1 ? Menus[0]->GetWidgetFromName(TEXT("Btn_Start")) : nullptr;
 			if (!Start || !Start->GetIsEnabled()) { return true; }
+			if (IsCombatRun() && RunCase != TEXT("BTCombat") && bManagedHost &&
+				ManagedHost->GetState() == EAesirBossProcessState::Starting)
+			{
+				return true;
+			}
 			Mode = GameMode;
 			MatchFinishedHandle = GameMode->OnMatchFinished.AddSP(AsShared(), &FRun::OnMatchFinished);
 			if (RunCase == TEXT("MenuQuit"))
