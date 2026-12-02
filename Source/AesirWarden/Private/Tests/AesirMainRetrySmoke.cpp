@@ -757,9 +757,12 @@ private:
 	bool Tick(float)
 	{
 		const double Now = FPlatformTime::Seconds();
+		const auto* ManagedHost = GameInstance.IsValid()
+			? GameInstance->GetSubsystem<UAesirBossProcessSubsystem>() : nullptr;
+		const bool bManagedHost = ManagedHost && ManagedHost->IsEnabled();
 		const bool bTimedOut = IsSparSequence()
 			? Now - RoundStartedAt > SparRoundLimitSeconds + 150.0
-			: Now - StartedAt > 150.0;
+			: Now - StartedAt > (bManagedHost ? 360.0 : 150.0);
 		if (!GameInstance.IsValid() || bTimedOut)
 		{
 			return Finish(TEXT("Timed out waiting for the new world, restored controls, or the result action."));
