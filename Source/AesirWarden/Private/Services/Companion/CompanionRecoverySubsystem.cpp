@@ -65,10 +65,25 @@ void UCompanionRecoverySubsystem::CancelTransport()
 
 void UCompanionRecoverySubsystem::SuspendSession()
 {
+	ResetSession();
+	PublishStatus();
+}
+
+void UCompanionRecoverySubsystem::ResetSession()
+{
 	++ContextGeneration;
 	CancelTransport();
+	CurrentBinding = CompanionScoped::FBinding();
+	ServiceOrigin.Empty();
+	State = CompanionRecovery::FState();
 	bSessionActive = false;
 	bHasState = false;
+	bUnavailable = false;
+	bStorageFailure = false;
+	bCaptureFailure = false;
+	Failures = 0;
+	NextAttemptAt = 0.0;
+	LastErrorCode.Empty();
 	CaptureSaveGeneration.Empty();
 	BearerToken.Empty();
 	// Every mutation was persisted before it became visible. No shutdown network wait.
@@ -76,7 +91,6 @@ void UCompanionRecoverySubsystem::SuspendSession()
 	VerifiedDirectives.Empty();
 	HeldItems.Empty();
 	ReleasedEncounters.Empty();
-	PublishStatus();
 }
 
 void UCompanionRecoverySubsystem::ObserveBinding(const CompanionScoped::FBinding& Binding, const FString& Origin)
@@ -90,16 +104,10 @@ void UCompanionRecoverySubsystem::ObserveBinding(const CompanionScoped::FBinding
 		CurrentBinding = Binding;
 		return;
 	}
-	SuspendSession();
+	ResetSession();
 	CurrentBinding = Binding;
 	ServiceOrigin = NormalizedOrigin;
 	BearerToken = FPlatformMisc::GetEnvironmentVariable(TEXT("AESIR_NPC_BEARER_TOKEN"));
-	State = CompanionRecovery::FState();
-	Failures = 0;
-	bUnavailable = false;
-	bStorageFailure = false;
-	bCaptureFailure = false;
-	LastErrorCode.Empty();
 	FString Error;
 	if (StorageRoot.IsEmpty() || !Outbox.Open(StorageRoot, ServiceOrigin, Binding, Error))
 	{
@@ -109,9 +117,9 @@ void UCompanionRecoverySubsystem::ObserveBinding(const CompanionScoped::FBinding
 		return;
 	}
 	bSessionActive = true;
-	NextAttemptAt = 0.0;
+	const int64 Generation = ContextGeneration;
 	PublishStatus();
-	FetchState();
+	if (Generation == ContextGeneration) { FetchState(); }
 }
 
 bool UCompanionRecoverySubsystem::CaptureExecution(const CompanionScoped::FBinding& Binding, const FString& Origin,

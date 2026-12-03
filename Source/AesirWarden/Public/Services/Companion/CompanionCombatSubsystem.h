@@ -58,6 +58,7 @@ public:
 private:
 	friend class FCompanionCombatTransportTest;
 	friend class FCompanionChatInputTest;
+	friend class UCompanionChatSubsystem;
 
 	struct FStep
 	{
@@ -100,7 +101,7 @@ private:
 	bool ReadResponse(FHttpResponsePtr Response, bool bSucceeded, TSharedPtr<FJsonObject>& OutRoot, FString& Error) const;
 	bool SendControl();
 	void PumpSteps();
-	void SendStep(const TSharedPtr<FStep>& Step);
+	void SendStep(TSharedPtr<FStep> Step);
 	void CompleteStep(const TSharedPtr<FStep>& Step);
 	void SendCancellation(const TSharedPtr<FStep>& Step, const FString& Reason);
 	void CancelPendingWithReason(const FString& Reason);
@@ -108,8 +109,9 @@ private:
 	bool StageExecution(const CompanionCombat::FDirective& Directive, CompanionCombat::EReceiptResult Result, const FString& Reason);
 	void PumpReceipts();
 	void CompleteEndWhenReady();
+	void AbortCombatEncounter(const FString& Reason, FHttpRequestPtr RunEndRequest);
 	void CloseLocal();
-	void HandleWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
+	void HandleWorldBeginTearDown(UWorld* World);
 	void ReportFailure(const FString& Error);
 
 	CompanionScoped::FBinding Binding;
@@ -129,7 +131,7 @@ private:
 	FHttpRequestPtr StepRequest;
 	FHttpRequestPtr ReceiptRequest;
 	FDelegateHandle ExecutionDelegateHandle;
-	FDelegateHandle WorldCleanupHandle;
+	FDelegateHandle WorldTearDownHandle;
 	FTSTicker::FDelegateHandle TickerHandle;
 	int64 SessionGeneration = 0;
 	int64 ContextGeneration = 0;
@@ -138,6 +140,7 @@ private:
 	bool bHasLease = false;
 	bool bBeginning = false;
 	bool bEnding = false;
+	bool bAborting = false;
 	bool bControlUncertain = false;
 	bool bReceiptBlocked = false;
 	bool bDeinitializing = false;

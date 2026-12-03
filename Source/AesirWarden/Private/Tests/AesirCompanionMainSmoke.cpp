@@ -3,15 +3,11 @@
 #if !UE_BUILD_SHIPPING && WITH_DEV_AUTOMATION_TESTS
 
 #include "AesirWarden.h"
-#include "Abilities/AesirAttributeSet.h"
-#include "AbilitySystemBlueprintLibrary.h"
-#include "AbilitySystemComponent.h"
 #include "AI/Companion/AesirCompanionAIController.h"
 #include "AI/Companion/AesirCompanionCombatComponent.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Characters/Companion/AesirCompanionCharacter.h"
 #include "Characters/Enemy/AesirEnemyCharacter.h"
-#include "Combat/AesirHealthComponent.h"
 #include "Components/Button.h"
 #include "Components/CapsuleComponent.h"
 #include "Containers/Ticker.h"
@@ -25,16 +21,20 @@
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
-#include "NavigationSystem.h"
 #include "Services/Companion/CompanionChatSubsystem.h"
 #include "Services/Companion/CompanionCombatSubsystem.h"
 #include "Services/Companion/CompanionRecoverySubsystem.h"
 #include "Tags/AesirGameplayTags.h"
+#include "Tests/AesirCompanionSmokeHelpers.h"
 #include "UI/AesirMainMenuWidget.h"
 #include "UObject/Package.h"
 
 namespace AesirCompanionMainSmoke
 {
+using AesirCompanionSmoke::FindNavLocationAround;
+using AesirCompanionSmoke::KeepPlayerAlive;
+using AesirCompanionSmoke::ReadActorGasHealth;
+
 class FRun final : public TSharedFromThis<FRun>
 {
 public:
@@ -92,82 +92,6 @@ private:
 		}
 		FPlatformMisc::RequestExitWithStatus(false, Error ? 1 : 0);
 		return false;
-	}
-
-	static float ReadActorGasHealth(AActor* Actor)
-	{
-		const UAbilitySystemComponent* ASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Actor);
-		if (ASC && ASC->HasAttributeSetForAttribute(UAesirAttributeSet::GetHealthAttribute()))
-		{
-			return ASC->GetNumericAttribute(UAesirAttributeSet::GetHealthAttribute());
-		}
-		const UAesirHealthComponent* Health = Actor ? Actor->FindComponentByClass<UAesirHealthComponent>() : nullptr;
-		return Health ? Health->GetCurrentHealth() : -1.0f;
-	}
-
-	bool FindNavLocationAround(const FVector& Origin, float MinRadius, float MaxRadius,
-		const FVector& PreferredDir, float CapsuleHalfHeight, const TArray<const AActor*>& IgnoreActors, FVector& OutLocation) const
-	{
-		UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World.Get());
-		if (!Nav) { return false; }
-
-		FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(AesirCompanionSmokeLoS), false);
-		for (const AActor* Actor : IgnoreActors)
-		{
-			if (Actor) { TraceParams.AddIgnoredActor(Actor); }
-		}
-
-		for (float Radius : { MaxRadius, (MinRadius + MaxRadius) * 0.5f, MinRadius })
-		{
-			for (float YawDeg : { 0.0f, 30.0f, -30.0f, 60.0f, -60.0f, 90.0f, -90.0f, 135.0f, -135.0f, 180.0f })
-			{
-				const FVector Dir = PreferredDir.RotateAngleAxis(YawDeg, FVector::UpVector).GetSafeNormal2D();
-				const FVector Probe = Origin + Dir * Radius;
-				FNavLocation Projected;
-				if (!Nav->ProjectPointToNavigation(Probe, Projected, FVector(120.0f, 120.0f, 400.0f)))
-				{
-					continue;
-				}
-				const FVector Candidate = Projected.Location + FVector(0.0f, 0.0f, CapsuleHalfHeight + 4.0f);
-				const float Dist2D = FVector::Dist2D(Origin, Candidate);
-				if (Dist2D < MinRadius * 0.85f || Dist2D > MaxRadius * 1.15f)
-				{
-					continue;
-				}
-				FHitResult Hit;
-				const bool bBlocked = World->LineTraceSingleByChannel(
-					Hit,
-					Candidate + FVector(0.0f, 0.0f, 45.0f),
-					Origin + FVector(0.0f, 0.0f, 45.0f),
-					ECC_Visibility,
-					TraceParams);
-				if (!bBlocked || IgnoreActors.Contains(Hit.GetActor()))
-				{
-					OutLocation = Candidate;
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-
-	void KeepPlayerAlive(ACharacter* Player) const
-	{
-		if (UAesirHealthComponent* Health = Player ? Player->FindComponentByClass<UAesirHealthComponent>() : nullptr)
-		{
-			Health->SetInvulnerable(true);
-		}
-		if (UAbilitySystemComponent* ASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Player))
-		{
-			if (ASC->HasAttributeSetForAttribute(UAesirAttributeSet::GetMaxHealthAttribute()))
-			{
-				const float MaxHp = ASC->GetNumericAttribute(UAesirAttributeSet::GetMaxHealthAttribute());
-				if (MaxHp > 0.0f && ASC->GetNumericAttribute(UAesirAttributeSet::GetHealthAttribute()) < MaxHp)
-				{
-					ASC->SetNumericAttributeBase(UAesirAttributeSet::GetHealthAttribute(), MaxHp);
-				}
-			}
-		}
 	}
 
 	bool Tick(float)
@@ -281,7 +205,7 @@ private:
 			WaitAnchor = Alice->GetActorLocation();
 			const float PlayerHalfH = Player->GetCapsuleComponent() ? Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 88.0f;
 			FVector AwayLoc;
-			if (!FindNavLocationAround(WaitAnchor, 420.0f, 620.0f, FVector::ForwardVector, PlayerHalfH, { Player, Alice.Get() }, AwayLoc) ||
+			if (!FindNavLocationAround(World.Get(), WaitAnchor, 420.0f, 620.0f, FVector::ForwardVector, PlayerHalfH, { Player, Alice.Get() }, AwayLoc) ||
 				!Player->TeleportTo(AwayLoc, (WaitAnchor - AwayLoc).Rotation()))
 			{
 				return Finish(TEXT("Could not relocate player on NavMesh to verify Alice wait."));
@@ -330,8 +254,8 @@ private:
 			const float PlayerHalfH = Player->GetCapsuleComponent() ? Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 88.0f;
 			const float AliceHalfH = Alice->GetCapsuleComponent() ? Alice->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 88.0f;
 			FVector PlayerCombatLoc, AliceCombatLoc;
-			if (!FindNavLocationAround(BossLoc, 180.0f, 260.0f, BossForward, PlayerHalfH, { Boss, Player, Alice.Get() }, PlayerCombatLoc) ||
-				!FindNavLocationAround(BossLoc, 430.0f, 560.0f, -BossForward, AliceHalfH, { Boss, Player, Alice.Get() }, AliceCombatLoc))
+			if (!FindNavLocationAround(World.Get(), BossLoc, 180.0f, 260.0f, BossForward, PlayerHalfH, { Boss, Player, Alice.Get() }, PlayerCombatLoc) ||
+				!FindNavLocationAround(World.Get(), BossLoc, 430.0f, 560.0f, -BossForward, AliceHalfH, { Boss, Player, Alice.Get() }, AliceCombatLoc))
 			{
 				return Finish(TEXT("Could not find valid NavMesh combat test positions around Boss."));
 			}

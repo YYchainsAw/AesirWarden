@@ -136,7 +136,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Aesir|Companion Chat")
 	bool RetryLastMessage();
 
-	bool IsDirectiveCurrent(const FCompanionAgentDirective& Directive) const;
+	bool IsDirectiveCurrent(const FCompanionAgentDirective& Directive,
+		const AAesirCompanionCharacter* ExpectedCompanion = nullptr) const;
 
 	/** Transfer the existing save-scoped run to combat without ending/rebinding it. */
 	bool BeginCombatHandoff(CompanionScoped::FBinding& OutBinding, FString& OutBaseUrl,
@@ -172,6 +173,7 @@ private:
 
 	friend class FCompanionChatLifecycleTest;
 	friend class FCompanionChatInputTest;
+	friend class UCompanionCombatSubsystem;
 	struct FPendingStep
 	{
 		FString RequestId;
@@ -196,10 +198,12 @@ private:
 	bool IsCombatFlowActive() const;
 	void InvalidateSession(bool bEndRun, bool bPreserveRun = false);
 	void FailSession(const FString& Message);
-	void HandleWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
+	void HandleWorldBeginTearDown(UWorld* World);
+	void CancelExplorationSteps();
 	FHttpRequestPtr MakeRequest(const FString& Path, const TSharedPtr<FJsonObject>& Body = nullptr);
 	void SendCancellation(const TSharedPtr<FPendingStep>& Step);
-	void SendRunEnd();
+	FHttpRequestPtr MakeRunEndRequest();
+	void RetireAbortedCombatRun();
 	bool ReadResponse(FHttpResponsePtr Response, bool bSucceeded, TSharedPtr<FJsonObject>& Root, FString& Error) const;
 	bool BuildWorldContext(
 		TSharedRef<FJsonObject>& OutContext,
@@ -228,7 +232,7 @@ private:
 	TWeakObjectPtr<APawn> SessionPlayer;
 	TWeakObjectPtr<AAesirCompanionCharacter> SessionCompanion;
 	FTSTicker::FDelegateHandle HeartbeatTickerHandle;
-	FDelegateHandle WorldCleanupHandle;
+	FDelegateHandle WorldTearDownHandle;
 	double NextHeartbeatAt = 0.0;
 	int64 ContextGeneration = 0;
 	bool bContextActive = false;

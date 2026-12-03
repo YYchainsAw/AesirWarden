@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 import json
 import os
@@ -90,12 +91,57 @@ def inspect_sqlite(db_path: Path) -> dict:
         conn.close()
 
 
+def check_retry_metrics(metrics: dict[str, str], encounters: list[dict[str, str]], sqlite_info: dict) -> tuple[bool, dict]:
+    expected = {
+        "retries": "2",
+        "returned_to_menu": "true",
+        "restarted": "true",
+        "unique_encounters": "4",
+        "basic_hits": "3",
+        "burst_hits": "2",
+        "stale_state_leaks": "0",
+        "pending_receipts": "0",
+    }
+    basic, burst = "ability.alice.basic_attack", "ability.alice.explosion"
+    expected_by_round = ({basic, burst}, {basic}, {burst}, {basic})
+    minimum_receipts = {basic: 3, burst: 2}
+    encounter_ids_by_round = [encounter.get("encounter_id", "") for encounter in encounters]
+    executed = {
+        (receipt["encounter_id"], receipt["ability_id"], receipt["order_id"])
+        for receipt in sqlite_info.get("receipt_records", [])
+        if receipt.get("result") == "executed"
+        and receipt.get("encounter_id") in encounter_ids_by_round
+        and receipt.get("ability_id") in minimum_receipts
+        and receipt.get("order_id")
+    }
+    abilities_by_encounter = {encounter_id: set() for encounter_id in encounter_ids_by_round}
+    for encounter_id, ability, _ in executed:
+        abilities_by_encounter[encounter_id].add(ability)
+    encounter_ids = sorted({encounter_id for encounter_id, _, _ in executed})
+    receipt_counts = Counter(ability for _, ability, _ in executed)
+    passed = (
+        all(metrics.get(key) == value for key, value in expected.items())
+        and [encounter.get("round") for encounter in encounters] == ["0", "1", "2", "3"]
+        and all(encounter_ids_by_round)
+        and len(encounter_ids) >= 4
+        and all(required <= abilities_by_encounter[encounter_id]
+                for encounter_id, required in zip(encounter_ids_by_round, expected_by_round))
+        and all(receipt_counts[ability] >= minimum for ability, minimum in minimum_receipts.items())
+    )
+    return passed, {
+        "game_encounter_ids_by_round": encounter_ids_by_round,
+        "executed_encounter_ids": encounter_ids,
+        "executed_receipts_by_ability": {ability: receipt_counts[ability] for ability in minimum_receipts},
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, required=True, help="Staged Windows directory containing AesirWarden/Binaries/Win64.")
     parser.add_argument("--service-root", type=Path, default=Path(r"D:\YYchainsaw\PycharmProjects\aesir-ai-service"))
     parser.add_argument("--python", type=Path, default=Path(sys.executable), help="Python interpreter with service + sqlalchemy dependencies.")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--mode", choices=("single", "retry"), default="single")
     args = parser.parse_args()
 
     package = args.package.resolve()
@@ -107,7 +153,11 @@ def main() -> int:
         parser.error(f"Invalid --service-root: {service_root}")
 
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    output_dir = args.output.resolve() if args.output else (PROJECT_ROOT / "Saved/Verification/CompanionMain" / ts)
+    retry = args.mode == "retry"
+    verification_name = "CompanionMainRetry" if retry else "CompanionMain"
+    smoke_command = "Aesir.Companion.MainRetrySmoke" if retry else "Aesir.Companion.MainSmoke"
+    marker_prefix = "COMPANION_RETRY_SMOKE_" if retry else "COMPANION_MAIN_SMOKE_"
+    output_dir = args.output.resolve() if args.output else (PROJECT_ROOT / "Saved/Verification" / verification_name / ts)
     output_dir.mkdir(parents=True, exist_ok=True)
     # run_recovery_contract_service requires runtime-root to live inside Saved/Companion.
     service_runtime = PROJECT_ROOT / "Saved/Companion/MainVerify" / ts
@@ -157,7 +207,7 @@ def main() -> int:
             "-ResY=720",
             f"-UserDir={user_dir}",
             f"-AbsLog={ue_log}",
-            f"-ExecCmds={OFFSCREEN_EXEC_CMDS},Aesir.Companion.MainSmoke",
+            f"-ExecCmds={OFFSCREEN_EXEC_CMDS},{smoke_command}",
         ]
         started = time.monotonic()
         exit_code = None
@@ -169,7 +219,7 @@ def main() -> int:
                     env=env,
                     stdout=con,
                     stderr=subprocess.STDOUT,
-                    timeout=240,
+                    timeout=300 if retry else 240,
                     creationflags=PROCESS_FLAGS,
                 ).returncode
         except subprocess.TimeoutExpired:
@@ -189,7 +239,7 @@ def main() -> int:
     markers = [
         line.strip() for line in text.splitlines()
         if any(tag in line for tag in (
-            "COMPANION_MAIN_SMOKE_",
+            marker_prefix,
             "Companion BT task entered",
             "Companion combat approach",
             "Companion combat GAS hit",
@@ -197,26 +247,30 @@ def main() -> int:
             "Companion encounter bound",
         ))
     ]
-    pass_lines = [line for line in markers if "COMPANION_MAIN_SMOKE_PASS:" in line]
-    fail_lines = [line for line in markers if "COMPANION_MAIN_SMOKE_FAIL:" in line]
+    pass_lines = [line for line in markers if f"{marker_prefix}PASS:" in line]
+    fail_lines = [line for line in markers if f"{marker_prefix}FAIL:" in line]
     pass_kv = extract_kv(pass_lines[-1]) if pass_lines else {}
     sqlite_info = inspect_sqlite(service_runtime / "recovery.sqlite3")
-    executed_abilities = {
-        rec.get("ability_id")
-        for rec in sqlite_info.get("receipt_records", [])
-        if rec.get("result") == "executed"
-    }
-    passed = (
-        exit_code == 0
-        and len(pass_lines) == 1
-        and not fail_lines
-        and float(pass_kv.get("basic_damage", "0")) >= 11.5
-        and float(pass_kv.get("burst_damage", "0")) >= 34.5
-        and float(pass_kv.get("follow_moved", "0")) >= 120.0
-        and float(pass_kv.get("approach_moved", "0")) >= 50.0
-        and int(pass_kv.get("pending_receipts", "1")) == 0
-        and {"ability.alice.basic_attack", "ability.alice.explosion"}.issubset(executed_abilities)
-    )
+    passed = exit_code == 0 and len(pass_lines) == 1 and not fail_lines
+    if retry:
+        encounters = [extract_kv(line) for line in markers if "COMPANION_RETRY_SMOKE_ENCOUNTER:" in line]
+        metrics_passed, receipt_evidence = check_retry_metrics(pass_kv, encounters, sqlite_info)
+        passed = passed and metrics_passed
+    else:
+        executed_abilities = {
+            rec.get("ability_id")
+            for rec in sqlite_info.get("receipt_records", [])
+            if rec.get("result") == "executed"
+        }
+        passed = (
+            passed
+            and float(pass_kv.get("basic_damage", "0")) >= 11.5
+            and float(pass_kv.get("burst_damage", "0")) >= 34.5
+            and float(pass_kv.get("follow_moved", "0")) >= 120.0
+            and float(pass_kv.get("approach_moved", "0")) >= 50.0
+            and int(pass_kv.get("pending_receipts", "1")) == 0
+            and {"ability.alice.basic_attack", "ability.alice.explosion"}.issubset(executed_abilities)
+        )
 
     summary = {
         "package": str(package),
@@ -229,9 +283,11 @@ def main() -> int:
         "sqlite": sqlite_info,
         "passed": passed,
     }
+    if retry:
+        summary["receipt_evidence"] = receipt_evidence
     summary_path = output_dir / "summary.json"
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"CompanionMain: {'PASS' if passed else 'FAIL'} ({duration}s) metrics={pass_kv}")
+    print(f"{verification_name}: {'PASS' if passed else 'FAIL'} ({duration}s) metrics={pass_kv}")
     print(f"Summary: {summary_path}")
     return 0 if passed else 1
 
