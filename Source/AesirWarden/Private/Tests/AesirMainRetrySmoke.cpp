@@ -31,12 +31,14 @@
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Services/Boss/AesirBossProcessSubsystem.h"
 #include "Tags/AesirGameplayTags.h"
 #include "Tests/AesirMainSparringPlayer.h"
+#include "Tests/AesirSmokeFrameTimes.h"
 #include "UI/AesirCombatHUDWidget.h"
 #include "UI/AesirCombatResultWidget.h"
 #include "UI/AesirMainMenuWidget.h"
@@ -84,7 +86,8 @@ class FRun final : public TSharedFromThis<FRun>
 public:
 	FRun(UWorld* InitialWorld, bool bInAdaptation, TArray<FSparRound> InSparRounds)
 		: GameInstance(InitialWorld->GetGameInstance()), World(InitialWorld), StartedAt(FPlatformTime::Seconds()),
-		  SparRounds(MoveTemp(InSparRounds)), RoundStartedAt(StartedAt), bAdaptation(bInAdaptation)
+		  SparRounds(MoveTemp(InSparRounds)), RoundStartedAt(StartedAt),
+		  bSparUsesBehaviorTree(HasBehaviorTreeOverride()), bAdaptation(bInAdaptation)
 	{
 	}
 
@@ -120,16 +123,40 @@ private:
 			InWorld->GetOutermost()->GetName() == TEXT("/Game/Main");
 	}
 
-	static bool ExpectsRLPolicy()
+	static FString GetBossPolicyOverride()
 	{
 		FString PolicyOverride;
-		if (!FParse::Value(FCommandLine::Get(), TEXT("AesirBossPolicy="), PolicyOverride))
-		{
-			return false;
-		}
+		FParse::Value(FCommandLine::Get(), TEXT("AesirBossPolicy="), PolicyOverride);
 		PolicyOverride.TrimStartAndEndInline();
+		return PolicyOverride;
+	}
+
+	static bool ExpectsRLPolicy()
+	{
+		const FString PolicyOverride = GetBossPolicyOverride();
 		return PolicyOverride.Equals(TEXT("RL"), ESearchCase::IgnoreCase) ||
 			PolicyOverride.Equals(TEXT("ReinforcementLearning"), ESearchCase::IgnoreCase);
+	}
+
+	static bool HasBehaviorTreeOverride()
+	{
+		const FString PolicyOverride = GetBossPolicyOverride();
+		return PolicyOverride.Equals(TEXT("BT"), ESearchCase::IgnoreCase) ||
+			PolicyOverride.Equals(TEXT("BehaviorTree"), ESearchCase::IgnoreCase);
+	}
+
+	void ReportCombatPerformance()
+	{
+		const auto Perf = CombatFrameTimes.Summarize();
+		UE_LOG(LogAesirWarden, Display,
+			TEXT("MATCH_RETRY_SMOKE_PERF: round=%d frames=%d avg_fps=%.1f avg_frame_ms=%.2f p95_frame_ms=%.2f max_frame_ms=%.2f"),
+			Round, Perf.Frames, Perf.AverageFps, Perf.AverageMs, Perf.P95Ms, Perf.MaxMs);
+	}
+
+	void ReportEpisode(const FAesirBossEpisodeSummary& Summary) const
+	{
+		UE_LOG(LogAesirWarden, Display, TEXT("MATCH_RETRY_SMOKE_EPISODE: round=%d episode=%s policy=%s style=%s"),
+			Round, *Summary.EpisodeId, *Summary.PolicyIdentifier, *Summary.StyleId);
 	}
 
 	static UAbilitySystemComponent* AbilitySystem(AActor* Actor)
@@ -371,15 +398,20 @@ private:
 		{
 			return Finish(TEXT("The Boss encounter could not be entered exactly once."));
 		}
+		CombatFrameTimes.Reset();
+		CombatFrameTimes.Add(FApp::GetDeltaTime());
 		CurrentBoss = Boss;
 		CurrentBossController = BossController;
 		if (IsSparSequence())
 		{
 			const auto Summary = Telemetry->GetEpisodeSummary();
+			const EAesirBossPolicySource ExpectedPolicy = bSparUsesBehaviorTree
+				? EAesirBossPolicySource::BehaviorTree : EAesirBossPolicySource::ReinforcementLearning;
 			if (!Telemetry->IsEpisodeActive() || Summary.EpisodeId.IsEmpty() || Episodes.Contains(Summary.EpisodeId) ||
-				Summary.PolicySource != EAesirBossPolicySource::ReinforcementLearning)
+				Summary.PolicySource != ExpectedPolicy)
 			{
-				return Finish(TEXT("Spar sequence needs a fresh RL episode on encounter entry."));
+				return Finish(bSparUsesBehaviorTree ? TEXT("Spar sequence needs a fresh BT episode on encounter entry.")
+					: TEXT("Spar sequence needs a fresh RL episode on encounter entry."));
 			}
 			CurrentEpisode = Summary.EpisodeId;
 			Episodes.Add(CurrentEpisode);
@@ -435,8 +467,14 @@ private:
 		const bool bFallback = Summary.PolicySource == EAesirBossPolicySource::Fallback &&
 			Summary.EpisodeId != CurrentEpisode && Summary.PolicyIdentifier == TEXT("bt_baseline_v1") &&
 			!PolicyClient->IsRunning() && Brain && Brain->IsRunning();
-		if (!bRL && !bFallback)
+		const bool bBT = Summary.PolicySource == EAesirBossPolicySource::BehaviorTree &&
+			Summary.EpisodeId == CurrentEpisode && !PolicyClient->IsRunning() && Brain && Brain->IsRunning();
+		if (bSparUsesBehaviorTree ? !bBT : (!bRL && !bFallback))
+		{
+			if (bSparUsesBehaviorTree)
+				return Finish(TEXT("The spar round lost its authored Behavior Tree."));
 			return Finish(TEXT("The spar round lost its RL policy or valid BT fallback."));
+		}
 
 		const double Now = FPlatformTime::Seconds();
 		const double Elapsed = Now - SparStartedAt;
@@ -525,8 +563,7 @@ private:
 			EpisodeRecordedForRound = Round;
 			Episodes.Add(Summary.EpisodeId);
 			CurrentEpisode = Summary.EpisodeId;
-			UE_LOG(LogAesirWarden, Display, TEXT("MATCH_RETRY_SMOKE_EPISODE: round=%d episode=%s policy=%s style=%s"),
-				Round, *CurrentEpisode, *Summary.PolicyIdentifier, *Summary.StyleId);
+			ReportEpisode(Summary);
 		}
 
 		// After Return to Menu, Start must reach a playable fourth encounter.
@@ -629,6 +666,8 @@ private:
 		}
 
 		ReportSparRound(Summary, TEXT("terminal"));
+		ReportEpisode(Summary);
+		ReportCombatPerformance();
 		++TerminalSparRounds;
 		if (TerminalSparRounds == SparRounds.Num())
 			return Finish();
@@ -668,11 +707,13 @@ private:
 		}
 		if (bAdaptation && Round == 1)
 		{
+			ReportCombatPerformance();
 			++Defeats;
 			return Defeats == 2 && Episodes.Num() == 2 ? Finish()
 				: Finish(TEXT("Expected two terminal fights linked by one Retry."));
 		}
 
+		ReportCombatPerformance();
 		++Defeats;
 		return ClickResultButton(Controller, Widget, Button, Round < 2);
 	}
@@ -792,7 +833,12 @@ private:
 		{
 		case EStage::Menu: return AwaitMenu(Controller);
 		case EStage::Exploration: return AwaitExploration(Controller);
-		case EStage::BossCombat: return AwaitBossCombat(Controller);
+		case EStage::BossCombat:
+			if (Director->GetFlowState() == EAesirLevelFlowState::BossCombat)
+			{
+				CombatFrameTimes.Add(FApp::GetDeltaTime());
+			}
+			return AwaitBossCombat(Controller);
 		case EStage::Result: return AwaitResult(Controller);
 		default: return Finish(TEXT("Unexpected smoke test stage."));
 		}
@@ -816,6 +862,7 @@ private:
 	const double StartedAt;
 	const TArray<FSparRound> SparRounds;
 	AesirMainSparring::FPlayer SparringPlayer;
+	FAesirSmokeFrameTimes CombatFrameTimes;
 	double RoundStartedAt;
 	double SparStartedAt = 0.0;
 	double LastSparProgressAt = 0.0;
@@ -837,6 +884,7 @@ private:
 	double RlPolicyWaitStartedAt = 0.0;
 	double GuardProfileStartedAt = -1.0;
 	double NextGuardAttemptAt = 0.0;
+	const bool bSparUsesBehaviorTree;
 	bool bAdaptation = false;
 	bool bRetiredWorldStillBound = false;
 	bool bSkippedOpening = false;

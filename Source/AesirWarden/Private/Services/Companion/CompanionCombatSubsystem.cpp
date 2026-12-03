@@ -92,10 +92,15 @@ struct FDetachedCombatClose : TSharedFromThis<FDetachedCombatClose>
 	TArray<TPair<FString, TSharedPtr<FJsonObject>>> Operations;
 	int32 Next = 0;
 	FHttpRequestPtr Request;
+	FHttpRequestPtr RunEndRequest;
 
 	void Pump()
 	{
-		if (Next >= Operations.Num()) { return; }
+		if (Next >= Operations.Num())
+		{
+			if (RunEndRequest.IsValid()) { RunEndRequest->ProcessRequest(); RunEndRequest.Reset(); }
+			return;
+		}
 		const auto& Operation = Operations[Next++];
 		Request = FHttpModule::Get().CreateRequest();
 		Request->SetURL(Origin + TEXT("/v1/scoped") + Operation.Key);
@@ -127,7 +132,7 @@ void UCompanionCombatSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 	Collection.InitializeDependency<UCompanionRecoverySubsystem>();
 	TickerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &UCompanionCombatSubsystem::TickCombat), 0.1f);
-	WorldCleanupHandle = FWorldDelegates::OnWorldCleanup.AddUObject(this, &UCompanionCombatSubsystem::HandleWorldCleanup);
+	WorldTearDownHandle = FWorldDelegates::OnWorldBeginTearDown.AddUObject(this, &UCompanionCombatSubsystem::HandleWorldBeginTearDown);
 }
 
 void UCompanionCombatSubsystem::Deinitialize()
@@ -135,15 +140,17 @@ void UCompanionCombatSubsystem::Deinitialize()
 	bDeinitializing = true;
 	AbortCombatEncounter(TEXT("SESSION_SHUTDOWN"));
 	FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
-	FWorldDelegates::OnWorldCleanup.Remove(WorldCleanupHandle);
+	FWorldDelegates::OnWorldBeginTearDown.Remove(WorldTearDownHandle);
 	Super::Deinitialize();
 }
 
 bool UCompanionCombatSubsystem::BeginCombatEncounter(const CompanionScoped::FBinding& ExistingBinding,
 	const FString& BaseUrl, AAesirCompanionCharacter* Companion, AActor* PrimaryHostile)
 {
-	if (bHasLease || !IsServiceOrigin(BaseUrl) || !IsValid(Companion) || !IsValid(PrimaryHostile) ||
-		Companion == PrimaryHostile || Companion->GetWorld() != PrimaryHostile->GetWorld() ||
+	UWorld* World = GetWorld();
+	if (bHasLease || bAborting || !IsValid(World) || World->bIsTearingDown ||
+		!IsServiceOrigin(BaseUrl) || !IsValid(Companion) || !IsValid(PrimaryHostile) ||
+		Companion == PrimaryHostile || Companion->GetWorld() != World || PrimaryHostile->GetWorld() != World ||
 		!IsGuid(ExistingBinding.PlayerId) || ExistingBinding.GameId.IsEmpty() ||
 		ExistingBinding.ControlRevision < 0 || ExistingBinding.EncounterRevision < 0 ||
 		!ExistingBinding.EncounterId.IsEmpty() || !IsGuid(ExistingBinding.RunId) ||
@@ -169,7 +176,7 @@ bool UCompanionCombatSubsystem::BeginCombatEncounter(const CompanionScoped::FBin
 	CompanionActor = Companion;
 	HostileActor = PrimaryHostile;
 	CombatComponent = Executor;
-	SessionWorld = Companion->GetWorld();
+	SessionWorld = World;
 	ExecutionDelegateHandle = Executor->OnExecutionReported.AddUObject(this, &UCompanionCombatSubsystem::HandleExecutionReported);
 	bHasLease = true;
 	bBeginning = true;
@@ -257,7 +264,8 @@ bool UCompanionCombatSubsystem::SendControl()
 				}
 			}
 			Binding = Updated;
-			OnEncounterBindingChanged.Broadcast(Binding);
+			OnEncounterBindingChanged.Broadcast(Updated);
+			if (Generation != SessionGeneration || !bHasLease) { return; }
 			if (Operation->ExpectedEncounterId.IsEmpty())
 			{
 				CloseLocal();
@@ -288,7 +296,8 @@ bool UCompanionCombatSubsystem::IsLocalContextUsable() const
 	UWorld* World = SessionWorld.Get();
 	const AAesirCompanionCharacter* Companion = CompanionActor.Get();
 	const AActor* Hostile = HostileActor.Get();
-	if (!IsValid(World) || !World->IsGameWorld() || World != GetWorld() || !IsValid(Companion) || !IsValid(Hostile)) { return false; }
+	if (!IsValid(World) || World->bIsTearingDown || !World->IsGameWorld() || World != GetWorld() ||
+		!IsValid(Companion) || !IsValid(Hostile)) { return false; }
 	const APawn* Player = UGameplayStatics::GetPlayerPawn(World, 0);
 	const UAesirHealthComponent* CompanionHealth = Companion->FindComponentByClass<UAesirHealthComponent>();
 	const UAesirHealthComponent* HostileHealth = Hostile->FindComponentByClass<UAesirHealthComponent>();
@@ -306,13 +315,20 @@ bool UCompanionCombatSubsystem::IsLocalContextUsable() const
 bool UCompanionCombatSubsystem::TickCombat(float)
 {
 	if (!bHasLease) { return true; }
+	const UWorld* World = SessionWorld.Get();
+	if (!World || World != GetWorld() || World->bIsTearingDown)
+	{
+		AbortCombatEncounter(TEXT("WORLD_CHANGED"));
+		return true;
+	}
 	if (!bEnding && FPlatformMisc::GetEnvironmentVariable(TEXT("AESIR_NPC_BEARER_TOKEN")) != BearerToken)
 	{
 		AbortCombatEncounter(TEXT("CREDENTIAL_CHANGED"));
 		ReportFailure(TEXT("队友战斗凭据已变化，当前遭遇已停止。"));
 		return true;
 	}
-	if (!bEnding && !IsLocalContextUsable()) { AbortCombatEncounter(TEXT("CONTEXT_INVALIDATED")); return true; }
+	// Death reaches this ticker before the match arbiter resolves the result on the next frame.
+	if (!bEnding && !IsLocalContextUsable()) { EndCombatEncounter(); return true; }
 	if (bEnding && FPlatformTime::Seconds() >= EndingDeadlineAt)
 	{
 		AbortCombatEncounter(TEXT("ENCOUNTER_END_TIMEOUT"));
@@ -448,7 +464,7 @@ void UCompanionCombatSubsystem::PumpSteps()
 	SendStep(ActiveStep);
 }
 
-void UCompanionCombatSubsystem::SendStep(const TSharedPtr<FStep>& Step)
+void UCompanionCombatSubsystem::SendStep(TSharedPtr<FStep> Step)
 {
 	if (!Step->WorldContext.IsValid())
 	{
@@ -657,7 +673,8 @@ void UCompanionCombatSubsystem::HandleExecutionReported(const CompanionCombat::F
 
 void UCompanionCombatSubsystem::PumpReceipts()
 {
-	if (!bHasLease || bBeginning || PendingReceipts.IsEmpty() || ReceiptRequest.IsValid() || bReceiptBlocked || !IsServiceOrigin(ServiceBaseUrl)) { return; }
+	if (!bHasLease || bBeginning || bAborting || PendingReceipts.IsEmpty() || ReceiptRequest.IsValid() ||
+		bReceiptBlocked || !IsServiceOrigin(ServiceBaseUrl)) { return; }
 	const TSharedPtr<FPendingReceipt> Pending = PendingReceipts[0];
 	const int64 Generation = SessionGeneration;
 	ReceiptRequest = MakeRequest(TEXT("/tactical/executions"), CompanionCombat::BuildExecutionBody(
@@ -711,7 +728,18 @@ void UCompanionCombatSubsystem::EndCombatEncounter()
 
 void UCompanionCombatSubsystem::AbortCombatEncounter(const FString& Reason)
 {
-	if (!bHasLease) { return; }
+	AbortCombatEncounter(Reason, nullptr);
+}
+
+void UCompanionCombatSubsystem::AbortCombatEncounter(const FString& Reason, FHttpRequestPtr RunEndRequest)
+{
+	if (!bHasLease || bAborting) { return; }
+	TGuardValue<bool> AbortGuard(bAborting, true);
+	UCompanionChatSubsystem* Chat = GetGameInstance()->GetSubsystem<UCompanionChatSubsystem>();
+	if (!RunEndRequest.IsValid() && Chat && Chat->IsCombatHandoffActive())
+	{
+		RunEndRequest = Chat->MakeRunEndRequest();
+	}
 	bEnding = true;
 	CancelPendingWithReason(Reason);
 	auto Flush = MakeShared<FDetachedCombatClose>();
@@ -729,9 +757,12 @@ void UCompanionCombatSubsystem::AbortCombatEncounter(const FString& Reason)
 			bRetryEnd ? PendingControl->Previous : Binding,
 			bRetryEnd ? PendingControl->RequestId : NewCombatId(), FString()));
 	}
-	// An uncertain begin cannot safely invent an encounter CAS result. The run owner ends that run.
+	if (Chat) { Chat->RetireAbortedCombatRun(); }
+	// Ending the run also fences its live receipts. Send the captured facts first.
+	Flush->RunEndRequest = MoveTemp(RunEndRequest);
 	CloseLocal();
-	if (IsServiceOrigin(Flush->Origin)) { Flush->Pump(); }
+	if (!IsServiceOrigin(Flush->Origin)) { Flush->Operations.Empty(); }
+	Flush->Pump();
 }
 
 void UCompanionCombatSubsystem::CompleteEndWhenReady()
@@ -767,6 +798,9 @@ void UCompanionCombatSubsystem::CloseLocal()
 		Executor->ResetCombatContext(TEXT("ENCOUNTER_ENDED"));
 	}
 	CompanionActor.Reset(); HostileActor.Reset(); CombatComponent.Reset(); SessionWorld.Reset();
+	Binding = CompanionScoped::FBinding();
+	ServiceBaseUrl.Empty();
+	ExecutionDelegateHandle.Reset();
 	PendingControl.Reset(); PendingSteps.Empty(); ActiveStep.Reset(); UncertainStep.Reset();
 	PendingReceipts.Empty(); Executions.Empty();
 	bHasLease = false; bBeginning = false; bEnding = false; bControlUncertain = false; bReceiptBlocked = false;
@@ -775,7 +809,7 @@ void UCompanionCombatSubsystem::CloseLocal()
 	if (bWasActive && !bDeinitializing) { OnEncounterClosed.Broadcast(); }
 }
 
-void UCompanionCombatSubsystem::HandleWorldCleanup(UWorld* World, bool, bool)
+void UCompanionCombatSubsystem::HandleWorldBeginTearDown(UWorld* World)
 {
 	if (World == SessionWorld.Get()) { AbortCombatEncounter(TEXT("WORLD_CHANGED")); }
 }

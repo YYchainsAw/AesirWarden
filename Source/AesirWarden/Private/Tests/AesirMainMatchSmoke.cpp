@@ -36,6 +36,7 @@
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Guid.h"
 #include "Misc/Parse.h"
@@ -43,6 +44,7 @@
 #include "Services/Boss/AesirBossProcessSubsystem.h"
 #include "Tags/AesirGameplayTags.h"
 #include "Tests/AesirMainSparringPlayer.h"
+#include "Tests/AesirSmokeFrameTimes.h"
 #include "UI/AesirCombatResultWidget.h"
 #include "UI/AesirMainMenuWidget.h"
 #include "UObject/Package.h"
@@ -96,6 +98,14 @@ private:
 	};
 
 	const TCHAR* CaseName() const { return *RunCase; }
+
+	void ReportCombatPerformance()
+	{
+		const auto Perf = CombatFrameTimes.Summarize();
+		UE_LOG(LogAesirWarden, Display,
+			TEXT("MATCH_MAIN_SMOKE_PERF: case=%s frames=%d avg_fps=%.1f avg_frame_ms=%.2f p95_frame_ms=%.2f max_frame_ms=%.2f"),
+			CaseName(), Perf.Frames, Perf.AverageFps, Perf.AverageMs, Perf.P95Ms, Perf.MaxMs);
+	}
 
 	bool IsSparRun() const
 	{
@@ -340,6 +350,8 @@ private:
 		{
 			return Finish(TEXT("Main cannot begin the designated Boss encounter."));
 		}
+		CombatFrameTimes.Reset();
+		CombatFrameTimes.Add(FApp::GetDeltaTime());
 
 		BossController = BossAI;
 		BossName = Boss->GetPathName();
@@ -500,6 +512,7 @@ private:
 					*EpisodeId, static_cast<int32>(FinalSummary.PolicySource), *FinalSummary.PolicyIdentifier,
 					FinalSummary.DecisionCount, FinalSummary.AcceptedActionCount, FinalSummary.RejectedActionCount,
 					FinalSummary.DamageDealt, FinalSummary.DamageReceived, VerifiedBossDamage, *EpisodeFile);
+				ReportCombatPerformance();
 				return Finish();
 			}
 		}
@@ -693,6 +706,7 @@ private:
 					return Finish(TEXT("A late GAS damage effect changed health or duplicated the terminal result."));
 				}
 			}
+			ReportCombatPerformance();
 			FScreenshotRequest::RequestScreenshot(Screenshot, true, false);
 			Stage = EStage::Screenshot;
 			return true;
@@ -763,7 +777,14 @@ private:
 			return Phase == EAesirLevelFlowState::Exploration && Controller->GetPawn()
 				? BeginMatch(GameMode, Controller) : true;
 		}
-		if (Stage == EStage::Combat) { return ObserveCombat(GameMode, Controller); }
+		if (Stage == EStage::Combat)
+		{
+			if (Phase == EAesirLevelFlowState::BossCombat)
+			{
+				CombatFrameTimes.Add(FApp::GetDeltaTime());
+			}
+			return ObserveCombat(GameMode, Controller);
+		}
 		return VerifyResult(GameMode, Controller);
 	}
 
@@ -794,6 +815,7 @@ private:
 	EAesirBossPolicySource InitialPolicySource = EAesirBossPolicySource::BehaviorTree;
 	EStage Stage = EStage::Menu;
 	AesirMainSparring::FPlayer SparringPlayer;
+	FAesirSmokeFrameTimes CombatFrameTimes;
 	double StartedAt;
 	double CombatStartedAt = 0.0;
 	double LastCombatReportAt = 0.0;

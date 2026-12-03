@@ -11,6 +11,7 @@
 #include "AI/Boss/AesirBossRewardComponent.h"
 #include "AI/Boss/AesirBossTelemetryComponent.h"
 #include "BehaviorTree/BehaviorTree.h"
+#include "BehaviorTree/BehaviorTreeComponent.h"
 #include "BrainComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -245,7 +246,14 @@ void AAesirBossAIController::StopPossessedBossPolicy(EAesirBossEpisodeResult Res
 {
 	if (IsValid(BossPolicyClientComponent)) BossPolicyClientComponent->Stop();
 	StopMovement();
-	if (GetBrainComponent()) GetBrainComponent()->StopLogic(TEXT("Boss encounter ended"));
+	if (UBehaviorTreeComponent* BehaviorTree = Cast<UBehaviorTreeComponent>(GetBrainComponent()))
+	{
+		BehaviorTree->StopTree(EBTStopMode::Forced);
+	}
+	else if (UBrainComponent* Brain = GetBrainComponent())
+	{
+		Brain->StopLogic(TEXT("Boss encounter ended"));
+	}
 	EndBossEpisode(Result);
 	if (IsValid(BossRewardComponent)) BossRewardComponent->Shutdown();
 	ResetDecisionDebounce();

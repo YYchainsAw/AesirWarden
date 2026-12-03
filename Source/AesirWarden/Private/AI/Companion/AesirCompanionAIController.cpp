@@ -86,9 +86,10 @@ void AAesirCompanionAIController::OnPossess(APawn* InPawn)
 
 bool AAesirCompanionAIController::IsExplorationAllowed() const
 {
-	if (bWaitingForLevelStart || !IsValid(GetPawn()))
+	const UWorld* World = GetWorld();
+	if (!World || World->bIsTearingDown || bWaitingForLevelStart || !IsValid(GetPawn()))
 		return false;
-	if (const AAesirCombatPrototypeGameMode* Mode = GetWorld()->GetAuthGameMode<AAesirCombatPrototypeGameMode>();
+	if (const AAesirCombatPrototypeGameMode* Mode = World->GetAuthGameMode<AAesirCombatPrototypeGameMode>();
 		Mode && Mode->GetMatchResult() != EAesirMatchResult::None)
 		return false;
 	if (const UAesirHealthComponent* Health = CompanionHealth.Get(); Health && Health->HasBegunPlay() && Health->IsDead())
@@ -108,9 +109,10 @@ bool AAesirCompanionAIController::IsExplorationAllowed() const
 
 void AAesirCompanionAIController::StartDefaultBehavior()
 {
-	if (bWaitingForLevelStart)
+	const UWorld* World = GetWorld();
+	if (!World || World->bIsTearingDown || bWaitingForLevelStart)
 		return;
-	if (const AAesirCombatPrototypeGameMode* Mode = GetWorld()->GetAuthGameMode<AAesirCombatPrototypeGameMode>();
+	if (const AAesirCombatPrototypeGameMode* Mode = World->GetAuthGameMode<AAesirCombatPrototypeGameMode>();
 		Mode && Mode->GetMatchResult() != EAesirMatchResult::None)
 		return;
 	const AAesirLevelFlowDirector* Flow = LevelFlowDirector.Get();
@@ -201,7 +203,7 @@ void AAesirCompanionAIController::HandleAgentDirective(const FCompanionAgentDire
 		Directive.AgentId != Chat->GetSelectedCompanionId() ||
 		Directive.Source != TEXT("player_command") || Directive.Domain != TEXT("exploration") ||
 		(Directive.ActionType != TEXT("follow") && Directive.ActionType != TEXT("wait")) ||
-		!Chat->IsDirectiveCurrent(Directive))
+		!Chat->IsDirectiveCurrent(Directive, Companion))
 	{
 		return;
 	}

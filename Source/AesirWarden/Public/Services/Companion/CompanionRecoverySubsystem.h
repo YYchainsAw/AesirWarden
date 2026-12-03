@@ -54,6 +54,7 @@ private:
 	void Failed(const FString& Code, bool bPermanent = false);
 	void PublishStatus();
 	void CancelTransport();
+	void ResetSession();
 	int32 FindItem(const CompanionRecovery::FOutboxItem& Item) const;
 	bool CanArchive(const CompanionRecovery::FOutboxItem& Item) const;
 	static bool SameScope(const CompanionScoped::FBinding& A, const CompanionScoped::FBinding& B);

@@ -247,13 +247,15 @@ bool UAesirCompanionCombatComponent::ValidateOwnerAndTarget(const CompanionComba
 {
 	const AAesirCompanionCharacter* Companion = Cast<AAesirCompanionCharacter>(GetOwner());
 	if (!Companion || !Companion->HasAuthority() || !IsValid(Companion->GetController())) { Failure = TEXT("COMPANION_UNCONTROLLABLE"); return false; }
-	if (!IsContextCurrent(Directive) || Directive.AgentId != Companion->GetCompanionId().ToString()) { Failure = TEXT("CONTEXT_STALE"); return false; }
-	if (const AAesirCombatPrototypeGameMode* Mode = GetWorld()->GetAuthGameMode<AAesirCombatPrototypeGameMode>();
+	UWorld* World = GetWorld();
+	if (!World || World->bIsTearingDown || !IsContextCurrent(Directive) ||
+		Directive.AgentId != Companion->GetCompanionId().ToString()) { Failure = TEXT("CONTEXT_STALE"); return false; }
+	if (const AAesirCombatPrototypeGameMode* Mode = World->GetAuthGameMode<AAesirCombatPrototypeGameMode>();
 		Mode && Mode->GetMatchResult() != EAesirMatchResult::None)
 	{
 		Failure = TEXT("ENCOUNTER_NOT_ACTIVE"); return false;
 	}
-	for (TActorIterator<AAesirLevelFlowDirector> It(GetWorld()); It; ++It)
+	for (TActorIterator<AAesirLevelFlowDirector> It(World); It; ++It)
 	{
 		if (IsValid(*It) && It->GetFlowState() != EAesirLevelFlowState::BossCombat)
 		{
@@ -272,7 +274,8 @@ bool UAesirCompanionCombatComponent::ValidateOwnerAndTarget(const CompanionComba
 		Failure = TEXT("COMPANION_UNINTERRUPTIBLE"); return false;
 	}
 	AActor* Target = Hostile.Get();
-	if (!IsValid(Target) || !Target->IsA<AAesirEnemyCharacter>() || Target == Companion || Target->GetWorld() != GetWorld() || Directive.TargetId != TEXT("encounter.primary_hostile")) { Failure = TEXT("TARGET_UNAVAILABLE"); return false; }
+	if (!IsValid(Target) || !Target->IsA<AAesirEnemyCharacter>() || Target == Companion ||
+		Target->GetWorld() != World || Directive.TargetId != TEXT("encounter.primary_hostile")) { Failure = TEXT("TARGET_UNAVAILABLE"); return false; }
 	const UAesirHealthComponent* TargetHealth = Target->FindComponentByClass<UAesirHealthComponent>();
 	UAbilitySystemComponent* TargetASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Target);
 	if (!TargetHealth || TargetHealth->IsDead() || !TargetASC || !TargetASC->HasAttributeSetForAttribute(UAesirAttributeSet::GetHealthAttribute())) { Failure = TEXT("TARGET_UNAVAILABLE"); return false; }
@@ -284,7 +287,7 @@ bool UAesirCompanionCombatComponent::ValidateOwnerAndTarget(const CompanionComba
 	if (FVector::DistSquared(Companion->GetActorLocation(), Target->GetActorLocation()) > FMath::Square(Ability->GetRange())) { Failure = TEXT("TARGET_OUT_OF_RANGE"); return false; }
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(CompanionCombatVisibility), false, Companion);
-	if (GetWorld()->LineTraceSingleByChannel(Hit, Companion->GetActorLocation() + FVector(0, 0, 50),
+	if (World->LineTraceSingleByChannel(Hit, Companion->GetActorLocation() + FVector(0, 0, 50),
 		Target->GetActorLocation() + FVector(0, 0, 50), ECC_Visibility, Params) && Hit.GetActor() != Target)
 	{
 		Failure = TEXT("TARGET_OCCLUDED"); return false;
